@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Cờ Vua 3D — Chiến Binh</title>
+<link rel="stylesheet" href="src/style.css">
+</head>
+<body>
+<canvas id="scene"></canvas>
+
+<header id="brand">
+  <div class="logo">♞</div>
+  <div class="brand-txt">
+    <h1>CỜ VUA <span>3D</span></h1>
+    <p>Chiến binh sống động · Chiến đấu chân thực</p>
+  </div>
+</header>
+
+<aside id="panel">
+  <section class="card" id="statusCard">
+    <div class="turn-row">
+      <div id="turnIcon" class="turn-icon w">♔</div>
+      <div class="turn-txt">
+        <div class="label">Lượt đi</div>
+        <div id="statusText" class="value">Đến lượt Trắng</div>
+      </div>
+      <div id="thinkDots" class="dots hidden"><i></i><i></i><i></i></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="label">Chế độ chơi</div>
+    <div class="seg" id="modeSeg">
+      <button data-mode="ai" class="on">Bạn vs Máy</button>
+      <button data-mode="aib">Máy chơi Trắng</button>
+      <button data-mode="2p">2 Người</button>
+    </div>
+    <div class="label" id="diffLabel">Độ khó</div>
+    <div class="seg" id="diffSeg">
+      <button data-diff="de">Dễ</button>
+      <button data-diff="tb" class="on">Trung bình</button>
+      <button data-diff="kho">Khó</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="label">Quân ăn được</div>
+    <div class="tray"><span class="cap-label">Trắng ăn:</span><div id="capW" class="chips"><em>—</em></div></div>
+    <div class="tray"><span class="cap-label">Đen ăn:</span><div id="capB" class="chips b"><em>—</em></div></div>
+  </section>
+
+  <section class="card moves-card">
+    <div class="label">Diễn biến ván đấu</div>
+    <div id="moveList" class="move-list"><div class="empty">Chưa có nước đi nào…</div></div>
+  </section>
+
+  <section class="card btns">
+    <button id="btnNew" class="primary">⟲&nbsp;Ván mới</button>
+    <button id="btnFlip">⇄&nbsp;Đảo bàn</button>
+    <button id="btnUndo">↩&nbsp;Hoàn tác</button>
+    <button id="btnSound" class="icon" title="Bật/tắt âm thanh">🔊</button>
+  </section>
+</aside>
+
+<div id="hint">Kéo để xoay camera · Cuộn để zoom · Nhấp chiến binh rồi nhấp ô cần đi</div>
+
+<div id="promo" class="modal hidden">
+  <div class="modal-card">
+    <h2>Thăng cấp quân tốt</h2>
+    <p>Chọn chiến binh để thay thế:</p>
+    <div class="promo-opts">
+      <button data-p="q"><span>♕</span>Hậu</button>
+      <button data-p="r"><span>♖</span>Xe</button>
+      <button data-p="b"><span>♗</span>Tượng</button>
+      <button data-p="n"><span>♘</span>Mã</button>
+    </div>
+  </div>
+</div>
+
+<div id="over" class="modal hidden">
+  <div class="modal-card">
+    <div id="overIcon">🏆</div>
+    <h2 id="overTitle">Trắng thắng!</h2>
+    <p id="overReason">Chiếu hết</p>
+    <div class="over-btns">
+      <button id="btnAgain" class="primary">Chơi lại</button>
+      <button id="btnClose">Xem lại bàn cờ</button>
+    </div>
+  </div>
+</div>
+
+<script>window.ASSETS = { wood: 'textures/wood_table_512.jpg', marble: 'textures/marble_512.jpg' };</script>
+<script src="vendor/three.min.js"></script>
+<script src="src/js/chess.js"></script>
+<script src="src/js/audio.js"></script>
+<script src="src/js/warriors.js"></script>
+<script src="src/js/scene.js"></script>
+<script src="src/js/game.js"></script>
+<script src="src/js/llm-battle.js"></script>
+<script src="src/js/ui.js"></script>
+<script src="src/js/main.js"></script>
+</body>
+</html>

@@ -207,23 +207,137 @@ var Warriors = (function () {
     };
   }
 
+  /* ---- normal map sinh từ height map (Sobel) — phá mặt phẳng "nhựa" ---- */
+  function normalFromCanvas(src, strength) {
+    var w = src.width, h = src.height;
+    var sd = src.getContext('2d').getImageData(0, 0, w, h).data;
+    var out = document.createElement('canvas'); out.width = w; out.height = h;
+    var og = out.getContext('2d');
+    var od = og.createImageData(w, h);
+    var S = strength === undefined ? 2.4 : strength;
+    function H(x, y) {
+      x = (x + w) % w; y = (y + h) % h;
+      var i = (y * w + x) * 4;
+      return (sd[i] * 0.299 + sd[i + 1] * 0.587 + sd[i + 2] * 0.114) / 255;
+    }
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var dx = (H(x + 1, y) - H(x - 1, y)) * S;
+        var dy = (H(x, y + 1) - H(x, y - 1)) * S;
+        var nx = -dx, ny = -dy, nz = 1.0;
+        var ln = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+        var i2 = (y * w + x) * 4;
+        od.data[i2] = ((nx / ln) * 0.5 + 0.5) * 255;
+        od.data[i2 + 1] = ((ny / ln) * 0.5 + 0.5) * 255;
+        od.data[i2 + 2] = ((nz / ln) * 0.5 + 0.5) * 255;
+        od.data[i2 + 3] = 255;
+      }
+    }
+    og.putImageData(od, 0, 0);
+    return out;
+  }
+
+  function normalTex(key, makeHeight, repeat, strength) {
+    var k = 'nrm_' + key;
+    if (texCache[k]) return texCache[k];
+    var src = makeHeight();
+    if (src && src.image) src = src.image;
+    var cnv = normalFromCanvas(src, strength);
+    var t = new THREE.CanvasTexture(cnv);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(repeat || 2, repeat || 2);
+    t.anisotropy = 8;
+    texCache[k] = t;
+    return t;
+  }
+
+  function grimeRoughness(base, spread) {
+    var k = 'rgh_' + base.toFixed(2) + '_' + spread.toFixed(2);
+    if (texCache[k]) return texCache[k];
+    var c = document.createElement('canvas'); c.width = c.height = 256;
+    var g = c.getContext('2d');
+    var v = Math.round(base * 255);
+    g.fillStyle = 'rgb(' + v + ',' + v + ',' + v + ')';
+    g.fillRect(0, 0, 256, 256);
+    for (var i = 0; i < 260; i++) {
+      var x = (i * 71 + (i % 13) * 19) % 256, y = (i * 137 + (i % 7) * 29) % 256;
+      var r = 6 + (i % 22);
+      var d = (i % 2 ? 1 : -1) * spread * 255;
+      var vv = Math.max(0, Math.min(255, Math.round(v + d)));
+      var rg = g.createRadialGradient(x, y, 0, x, y, r);
+      rg.addColorStop(0, 'rgba(' + vv + ',' + vv + ',' + vv + ',0.85)');
+      rg.addColorStop(1, 'rgba(' + v + ',' + v + ',' + v + ',0)');
+      g.fillStyle = rg; g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
+    }
+    var t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(2, 2);
+    texCache[k] = t;
+    return t;
+  }
+
   function mat(color, metal, rough, extra) {
     var m = new THREE.MeshStandardMaterial({
       color: color, metalness: metal, roughness: rough,
-      envMapIntensity: metal > 0.3 ? 1.0 : 0.5
+      envMapIntensity: metal > 0.3 ? 1.55 : 0.95
     });
     if (extra) for (var k in extra) m[k] = extra[k];
     return m;
   }
+
+  function steelMat(P, tint, rough) {
+    return mat(tint === undefined ? P.steel : tint, 1.0, rough === undefined ? 0.16 : rough, {
+      normalMap: normalTex('ham', hammerBump, 3, 2.0),
+      normalScale: new THREE.Vector2(0.22, 0.22),
+      roughnessMap: grimeRoughness(0.17, 0.10),
+      envMapIntensity: 2.15
+    });
+  }
+
+  function goldMat(P) {
+    return mat(P.gold, 1.0, 0.19, {
+      normalMap: normalTex('ham', hammerBump, 2.5, 1.6),
+      normalScale: new THREE.Vector2(0.16, 0.16),
+      roughnessMap: grimeRoughness(0.20, 0.09),
+      envMapIntensity: 2.3
+    });
+  }
+
+  function skinMat(P) {
+    return mat(P.skin, 0.0, 0.62, {
+      normalMap: normalTex('lea', leatherBump, 5, 1.4),
+      normalScale: new THREE.Vector2(0.22, 0.22),
+      envMapIntensity: 0.6
+    });
+  }
   function armorMat(P, dark) {
-    return mat(dark ? P.armorD : P.armor, dark ? 0.82 : 0.88, dark ? 0.46 : 0.34,
-      { bumpMap: hammerBump(), bumpScale: dark ? 0.5 : 0.4 });
+    return mat(dark ? P.armorD : P.armor, dark ? 0.94 : 0.98, dark ? 0.44 : 0.30, {
+      bumpMap: hammerBump(), bumpScale: dark ? 0.55 : 0.42,
+      normalMap: normalTex('ham', hammerBump, 2, 3.2),
+      normalScale: new THREE.Vector2(dark ? 0.55 : 0.42, dark ? 0.55 : 0.42),
+      roughnessMap: grimeRoughness(dark ? 0.48 : 0.32, dark ? 0.18 : 0.14),
+      envMapIntensity: 1.85
+    });
   }
   function leatherMat(P) {
-    return mat(P.leather, 0.1, 0.78, { bumpMap: leatherBump(), bumpScale: 0.45 });
+    return mat(P.leather, 0.06, 0.74, {
+      bumpMap: leatherBump(), bumpScale: 0.5,
+      normalMap: normalTex('lea', leatherBump, 3, 3.4),
+      normalScale: new THREE.Vector2(0.62, 0.62),
+      roughnessMap: grimeRoughness(0.76, 0.12),
+      envMapIntensity: 0.85
+    });
   }
   function clothMat(P, c2) {
-    return mat(c2 ? P.cloth2 : P.cloth, 0.05, 0.85, { bumpMap: weaveBump(), bumpScale: 0.5 });
+    return mat(c2 ? P.cloth2 : P.cloth, 0.02, 0.86, {
+      bumpMap: weaveBump(), bumpScale: 0.55,
+      normalMap: normalTex('wea', weaveBump, 3.5, 2.6),
+      normalScale: new THREE.Vector2(0.75, 0.75),
+      roughnessMap: grimeRoughness(0.87, 0.09),
+      sheen: 0.5, sheenRoughness: 0.72,
+      sheenColor: new THREE.Color(c2 ? 0xbfae8c : 0xffffff),
+      envMapIntensity: 0.72
+    });
   }
 
   // thêm 1 mesh vào group
@@ -1435,6 +1549,37 @@ var Warriors = (function () {
     k: { h: 0.92, fn: kingfig }
   };
 
+  /* ---- bóng tiếp xúc mềm dưới chân ---- */
+  var contactTexCache = null;
+  function contactTexture() {
+    if (contactTexCache) return contactTexCache;
+    var c = document.createElement('canvas'); c.width = c.height = 128;
+    var g = c.getContext('2d');
+    var rg = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    rg.addColorStop(0, 'rgba(0,0,0,0.72)');
+    rg.addColorStop(0.42, 'rgba(0,0,0,0.34)');
+    rg.addColorStop(0.75, 'rgba(0,0,0,0.10)');
+    rg.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = rg; g.fillRect(0, 0, 128, 128);
+    contactTexCache = new THREE.CanvasTexture(c);
+    return contactTexCache;
+  }
+  function contactShadow(fig, radius) {
+    var m = new THREE.Mesh(
+      new THREE.PlaneGeometry(radius * 2, radius * 2),
+      new THREE.MeshBasicMaterial({
+        map: contactTexture(), transparent: true, opacity: 0.8,
+        depthWrite: false, color: 0x000000
+      })
+    );
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = 0.004;
+    m.renderOrder = 2;
+    m.name = 'contactShadow';
+    fig.add(m);
+    return m;
+  }
+
   // trả về Group chiến binh — figure gốc tại y=0 (đáy đế)
   function build(type, team) {
     var spec = SPECS[type] || SPECS.p;
@@ -1442,6 +1587,7 @@ var Warriors = (function () {
     var fig = new THREE.Group();
     var parts = {};
     spec.fn(fig, P, parts);
+    contactShadow(fig, 0.30);
     // thu thập material để khi chết có thể làm mờ dần
     var mats = [];
     fig.traverse(function (o) {

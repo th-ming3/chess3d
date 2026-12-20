@@ -2,3 +2,10 @@ node_modules/
 qa-*.png
 *.log
 local/
+pp-*.mjs
+pp-*.png
+imgstat.mjs
+probe4.mjs
+boot2.mjs
+final-file.mjs
+tune-*.png

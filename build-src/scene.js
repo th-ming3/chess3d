@@ -128,21 +128,70 @@ var Scene3D = (function () {
 
   /* ===================== môi trường ===================== */
   function makeEnvTexture() {
-    var c = document.createElement('canvas'); c.width = 512; c.height = 256;
+    var W2 = 1024, H2 = 512;
+    var c = document.createElement('canvas'); c.width = W2; c.height = H2;
     var g = c.getContext('2d');
-    var lg = g.createLinearGradient(0, 0, 0, 256);
-    lg.addColorStop(0, '#cfe0f2'); lg.addColorStop(0.42, '#efe6d6');
-    lg.addColorStop(0.55, '#8d7f6c'); lg.addColorStop(1, '#211d19');
-    g.fillStyle = lg; g.fillRect(0, 0, 512, 256);
-    // "cửa sổ" sáng để tạo điểm bắt sáng trên giáp
-    g.fillStyle = 'rgba(255,255,255,0.95)';
-    g.fillRect(60, 30, 90, 70); g.fillRect(300, 24, 70, 56);
-    g.fillStyle = 'rgba(255,240,210,0.6)';
-    g.fillRect(180, 40, 60, 40);
+    // trần lạnh -> đường chân trời -> sàn gỗ ấm (studio cyclorama)
+    var lg = g.createLinearGradient(0, 0, 0, H2);
+    lg.addColorStop(0.00, '#dfeaf8');
+    lg.addColorStop(0.22, '#b9cbe2');
+    lg.addColorStop(0.44, '#f3ece0');
+    lg.addColorStop(0.52, '#a89madd'.replace('m', ''));
+    lg.addColorStop(0.52, '#a89578');
+    lg.addColorStop(0.72, '#5d4a34');
+    lg.addColorStop(1.00, '#241a12');
+    g.fillStyle = lg; g.fillRect(0, 0, W2, H2);
+
+    // 4 softbox lớn -> vệt bắt sáng dài trên giáp đánh bóng
+    function soft(x, y, w, h, col, blur) {
+      var rg = g.createRadialGradient(x + w / 2, y + h / 2, 1, x + w / 2, y + h / 2, Math.max(w, h) * 0.75);
+      rg.addColorStop(0, col);
+      rg.addColorStop(blur, 'rgba(255,252,244,0.00)');
+      g.fillStyle = rg;
+      g.fillRect(x - w, y - h, w * 3, h * 3);
+      g.fillStyle = col;
+      g.globalAlpha = 0.9;
+      g.fillRect(x, y, w, h);
+      g.globalAlpha = 1;
+    }
+    soft(90, 34, 210, 96, 'rgba(255,255,255,0.98)', 0.55);
+    soft(430, 20, 150, 74, 'rgba(255,248,232,0.85)', 0.5);
+    soft(760, 40, 170, 84, 'rgba(215,232,255,0.8)', 0.55);
+    // quầng ấm dưới chân (bounce từ sàn)
+    var rg2 = g.createRadialGradient(512, 400, 20, 512, 400, 300);
+    rg2.addColorStop(0, 'rgba(255,196,124,0.30)');
+    rg2.addColorStop(1, 'rgba(255,196,124,0)');
+    g.fillStyle = rg2; g.fillRect(0, 200, W2, H2 - 200);
+
     var tex = new THREE.CanvasTexture(c);
     tex.mapping = THREE.EquirectangularReflectionMapping;
     tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
     return tex;
+  }
+
+  /* ---- gobo cho đèn chiếu: vệt sáng chéo kiểu sân đấu ---- */
+  function makeGoboTexture() {
+    var c = document.createElement('canvas'); c.width = 256; c.height = 256;
+    var g = c.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256);
+    for (var i = 0; i < 5; i++) {
+      var x = 20 + i * 50;
+      var lg2 = g.createLinearGradient(x, 0, x + 26, 256);
+      lg2.addColorStop(0, 'rgba(255,250,235,0.15)');
+      lg2.addColorStop(0.5, 'rgba(255,250,235,0.85)');
+      lg2.addColorStop(1, 'rgba(255,250,235,0.15)');
+      g.fillStyle = lg2;
+      g.save(); g.translate(x, 0); g.rotate(-0.12); g.fillRect(0, -30, 24, 320); g.restore();
+    }
+    var rg = g.createRadialGradient(128, 128, 40, 128, 128, 128);
+    rg.addColorStop(0, 'rgba(0,0,0,0)');
+    rg.addColorStop(1, 'rgba(0,0,0,0.85)');
+    g.fillStyle = rg; g.fillRect(0, 0, 256, 256);
+    var t = new THREE.CanvasTexture(c);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
   }
 
   function makeBackgroundTexture() {
@@ -164,8 +213,9 @@ var Scene3D = (function () {
     scene.add(board);
 
     // đế đá cẩm thạch
-    var marbleMat = new THREE.MeshStandardMaterial({
-      color: 0x8f8b86, metalness: 0.1, roughness: 0.45, envMapIntensity: 0.6
+    var marbleMat = new THREE.MeshPhysicalMaterial({
+      color: 0x9a948c, metalness: 0.05, roughness: 0.30,
+      clearcoat: 0.85, clearcoatRoughness: 0.18, envMapIntensity: 1.0
     });
     if (ASSET.marble) {
       var mimg = new Image();
@@ -222,8 +272,10 @@ var Scene3D = (function () {
     squaresTex = new THREE.CanvasTexture(buildSquaresCanvas(false));
     squaresTex.colorSpace = THREE.SRGBColorSpace;
     squaresTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-    var sqMat = new THREE.MeshStandardMaterial({
-      map: squaresTex, metalness: 0.08, roughness: 0.5, envMapIntensity: 0.55
+    var sqMat = new THREE.MeshPhysicalMaterial({
+      map: squaresTex, metalness: 0.10, roughness: 0.34,
+      clearcoat: 1.0, clearcoatRoughness: 0.14, reflectivity: 0.55,
+      envMapIntensity: 1.15
     });
     squaresMesh = new THREE.Mesh(new THREE.PlaneGeometry(8, 8), sqMat);
     squaresMesh.rotation.x = -Math.PI / 2;
@@ -528,15 +580,48 @@ var Scene3D = (function () {
   }
 
   /* ===================== init ===================== */
+  function fatal3D(title, detail) {
+    if (document.getElementById('fatal3d')) return;
+    var el = document.createElement('div');
+    el.id = 'fatal3d';
+    el.style.cssText = 'position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;background:#101216;color:#e9dfc8;font-family:system-ui,\'Segoe UI\',sans-serif;text-align:center;padding:24px';
+    el.innerHTML = '<div style="max-width:540px;background:#1a1d24;border:1px solid #3a3325;border-radius:14px;padding:28px 30px;box-shadow:0 12px 40px rgba(0,0,0,.5)">'
+      + '<div style="font-size:42px;margin-bottom:8px">♞</div>'
+      + '<div style="font-size:19px;font-weight:700;margin-bottom:10px">' + title + '</div>'
+      + '<div style="font-size:14.5px;line-height:1.7;color:#c9bfa8;margin-bottom:18px">' + detail + '</div>'
+      + '<button id="fatal3d-retry" style="background:#d9b36a;color:#221a08;border:0;border-radius:9px;padding:10px 22px;font-size:15px;font-weight:700;cursor:pointer">Tải lại trang</button>'
+      + '</div>';
+    document.body.appendChild(el);
+    document.getElementById('fatal3d-retry').addEventListener('click', function () { location.reload(); });
+  }
+
   function init(cv) {
     canvas = cv;
-    renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, powerPreference: 'high-performance' });
+    try {
+      renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, powerPreference: 'high-performance' });
+    } catch (e) {
+      fatal3D('Không mở được cảnh 3D', 'Trình duyệt này không tạo được ngữ cảnh đồ họa 3D (WebGL) — có thể do GPU bị tắt, driver lỗi, hoặc có extension chặn đồ họa.<br><br>Bạn hãy <b>khởi động lại ứng dụng</b>, hoặc mở game bằng <b>Chrome / Opera bản mới</b>, rồi nhấn nút bên dưới.');
+      return false;
+    }
+    var lostTimer = null;
+    cv.addEventListener('webglcontextlost', function () {
+      if (lostTimer) clearTimeout(lostTimer);
+      lostTimer = setTimeout(function () {
+        fatal3D('Mất kết nối đồ họa', 'Card đồ họa 3D của trình duyệt bị ngắt quá 5 giây. Hãy nhấn <b>Tải lại trang</b> để chơi tiếp.');
+      }, 5000);
+    });
+    cv.addEventListener('webglcontextrestored', function () {
+      if (lostTimer) { clearTimeout(lostTimer); lostTimer = null; }
+      var el = document.getElementById('fatal3d');
+      if (el) el.remove();
+    });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.0;
+    renderer.toneMappingExposure = 1.0;   // preset tune: avg~90, clip<1%
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    try { PostFX.enable(renderer); } catch (e) { /* fallback render trực tiếp */ }
 
     scene = new THREE.Scene();
     scene.background = makeBackgroundTexture();
@@ -566,9 +651,25 @@ var Scene3D = (function () {
     fillLight.position.set(7, 5, -6);
     scene.add(fillLight);
 
-    rimLight = new THREE.DirectionalLight(0xffd9a5, 0.65);
+    rimLight = new THREE.DirectionalLight(0xffd9a5, 0.85);
     rimLight.position.set(0, 4, -9);
     scene.add(rimLight);
+
+    // đèn spot có gobo: vệt sáng chéo trên sàn quanh bàn (chiều sâu + không khí)
+    try {
+      var gobo = makeGoboTexture();
+      var spots = [
+        { p: [-7.5, 9.5, 2.5], t: [-1.6, 0, 1.2], c: 0xfff2dc, i: 9, a: 0.62 },
+        { p: [8.0, 9.0, -1.5], t: [1.8, 0, -1.0], c: 0xdfeaff, i: 6.5, a: 0.58 }
+      ];
+      spots.forEach(function (sp) {
+        var L = new THREE.SpotLight(sp.c, sp.i, 34, sp.a, 0.78, 2.0);
+        L.position.set(sp.p[0], sp.p[1], sp.p[2]);
+        L.target.position.set(sp.t[0], sp.t[1], sp.t[2]);
+        L.map = gobo;
+        scene.add(L); scene.add(L.target);
+      });
+    } catch (e) { /* spot gobo không hỗ trợ -> bỏ qua */ }
 
     // environment (PMREM) cho kim loại
     try {
@@ -582,6 +683,7 @@ var Scene3D = (function () {
     buildBoard();
     buildHighlights();
     resize();
+    return true;
   }
 
   function resize() {
@@ -590,6 +692,7 @@ var Scene3D = (function () {
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
+    try { PostFX.setSize(w, h); } catch (e) {}
   }
 
   function render(dt) {
@@ -602,7 +705,8 @@ var Scene3D = (function () {
     }
     if (hlCheck.visible)
       hlCheck.material.opacity = 0.28 + Math.sin(performance.now() * 0.01) * 0.14;
-    renderer.render(scene, camera);
+    if (PostFX.ready) PostFX.render(scene, camera);
+    else renderer.render(scene, camera);
   }
 
   return {

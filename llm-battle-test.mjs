@@ -1,0 +1,67 @@
+// llm-battle-test.mjs — fake LLM (không CORS → buộc đi qua proxy /__llm) + step/pause/fallback
+import puppeteer from "puppeteer-core";
+import http from "http"; import path from "path"; import { spawn } from "child_process";
+const dir = path.resolve(".");
+const fake = http.createServer((req, res) => {
+  let b = ""; req.on("data", c => b += c); req.on("end", () => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ choices: [{ message: { content: "1" } }], usage: { completion_tokens: 3 } }));
+  });
+});
+await new Promise(r => fake.listen(8767, r));
+const srvProc = spawn(process.execPath, ["server.js"], { env: Object.assign({}, process.env, { PORT: "8766" }), stdio: "ignore" });
+await new Promise(r => setTimeout(r, 900));
+const browser = await puppeteer.launch({ executablePath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", headless: "new", protocolTimeout: 300000, args: ["--no-sandbox", "--use-gl=swiftshader", "--enable-unsafe-swiftshader", "--autoplay-policy=no-user-gesture-required"] });
+const page = await browser.newPage();
+await page.setViewport({ width: 1400, height: 900 });
+const errors = [];
+page.on("pageerror", e => errors.push("PAGEERROR: " + e.message));
+page.on("console", m => { const x = m.text(); if (m.type() === "error" && !/404|favicon|net::|CORS|Failed to fetch|blocked|502/i.test(x)) errors.push(x.slice(0, 120)); });
+await page.goto("http://127.0.0.1:8766/index.html", { waitUntil: "domcontentloaded", timeout: 60000 });
+await page.waitForFunction("window.__game && window.__game.Game && window.__game.Game.state", { timeout: 20000 });
+const results = [];
+const check = (n, ok, x) => { results.push(ok); console.log((ok ? "PASS" : "FAIL") + "  " + n + (x ? "  [" + x + "]" : "")); };
+const G = (e, a) => page.evaluate(e, a);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const l1 = await G(() => ({ btn: !!document.querySelector('#modeSeg button[data-mode="llm"]'), card: !!document.getElementById("llmCard"), key: !!document.getElementById("llmKey"), eye: !!document.getElementById("llmEye"), prov: !!document.getElementById("llmProv"), w: !!document.getElementById("llmW"), b: !!document.getElementById("llmB") }));
+check("L1 nút mode llm + panel đầy đủ", l1.btn && l1.card && l1.key && l1.eye && l1.prov && l1.w && l1.b);
+const t0 = await G(() => document.getElementById("llmKey").type);
+await G(() => document.getElementById("llmEye").click());
+const t1 = await G(() => ({ t: document.getElementById("llmKey").type, aria: document.getElementById("llmEye").getAttribute("aria-label") }));
+await G(() => document.getElementById("llmEye").click());
+check("L2 key password ↔ text + aria-label đổi", t0 === "password" && t1.t === "text" && /Ẩn/.test(t1.aria), t0 + "→" + t1.t + " aria=" + t1.aria);
+await sleep(700);
+const proxy = await G(() => window.LLMBattle.isProxyOK());
+check("L3 proxy /__llm được phát hiện", proxy === true, String(proxy));
+await G(() => window.LLMBattle.setCfg({ prov: "custom", url: "http://127.0.0.1:8767/v1/chat/completions", key: "test-key", modelW: "fake-w", modelB: "fake-b", speed: 0.3 }));
+const started = await G(() => { window.LLMBattle.start(); return window.LLMBattle.isRunning(); });
+const modeOk = await G(() => window.__game.Game.mode);
+check("L4 start → running + mode llm", started === true && modeOk === "llm", "mode=" + modeOk);
+let hist = 0;
+for (let i = 0; i < 90; i++) { hist = await G(() => window.__game.Game.history.length); if (hist >= 6) break; await sleep(500); }
+check("L5 ≥6 nước từ fake LLM (qua proxy)", hist >= 6, "hist=" + hist);
+await G(() => window.LLMBattle.pause());
+await sleep(2500);
+const hist2 = await G(() => window.__game.Game.history.length);
+const over = await G(() => window.__game.Game.over);
+check("L6 pause dừng hẳn", over || hist2 === hist, "hist " + hist + "→" + hist2 + " over=" + over);
+await G(() => { if (!window.__game.Game.over) window.__game.Game.undo(); });
+const base = await G(() => window.__game.Game.history.length);   // baseline SAU undo
+await G(() => window.LLMBattle.step());
+let h3 = base;
+for (let i = 0; i < 24; i++) { h3 = await G(() => window.__game.Game.history.length); if (h3 > base) break; await sleep(500); }
+await sleep(3000);
+const h4 = await G(() => window.__game.Game.history.length);
+check("L7 step đi đúng 1 nước rồi dừng", h3 === h4 && h3 === base + 1, base + " → " + h3 + "==" + h4);
+await G(() => window.LLMBattle.setCfg({ prov: "custom", url: "http://127.0.0.1:9/v1/chat/completions" }));
+await G(() => window.LLMBattle.reset());
+const h5 = await G(() => window.__game.Game.history.length);
+await G(() => window.LLMBattle.start());
+let h6 = 0;
+for (let i = 0; i < 40; i++) { h6 = await G(() => window.__game.Game.history.length); if (h6 > h5) break; await sleep(500); }
+const st = await G(() => document.getElementById("llmStatus").textContent);
+check("L8 API chết → dự phòng, ván vẫn đi", h6 > h5 && /dự phòng|du phong/i.test(st), "hist " + h5 + "→" + h6 + " | " + st.slice(0, 70));
+check("L9 console sạch", errors.length === 0, errors.slice(0, 3).join(" | "));
+console.log("\nTỔNG llm-battle: " + results.filter(Boolean).length + "/" + results.length + " PASS");
+await browser.close(); fake.close(); srvProc.kill(); process.exit(results.every(Boolean) ? 0 : 1);

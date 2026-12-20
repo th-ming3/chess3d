@@ -12,7 +12,7 @@
 
   function init() {
     canvas = document.getElementById('scene');
-    Scene3D.init(canvas);
+    if (Scene3D.init(canvas) === false) return;
 
     Game.init({
       refresh: function () { UI.refresh(); },
