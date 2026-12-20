@@ -4586,8 +4586,8 @@ var PostFX = (function () {
   var renderer = null, sceneRef = null, camRef = null;
   var ok = false;
   var pxRatio = 1;
-  var params = { bloomStrength: 0.35, bloomRadius: 0.72, bloomThreshold: 0.86,
-                 exposure: 1.0, vignette: 0.28, grain: 0.0, sharpen: 0.55 };
+  var params = { bloomStrength: 0.30, bloomRadius: 0.58, bloomThreshold: 0.90,
+                 exposure: 1.04, vignette: 0.28, grain: 0.0, sharpen: 0.55 };
 
   var GradeShader = {
     uniforms: {
@@ -5942,12 +5942,36 @@ var Warriors = (function () {
     return t;
   }
 
+  /* Cache material TRONG PHẠM VI 1 QUÂN CỜ (reset ở build()).
+     Trước: mỗi chi tiết tạo material mới -> 1289 material / 4806 mesh,
+     không gộp được mesh nào. Dùng chung trong 1 quân -> deathAnim vẫn
+     chỉ ảnh hưởng đúng quân đó. */
+  var _matCache = {};                 // TOÀN CỤC: các quân cùng phe dùng chung material
+  function _matReset() { /* giữ cache: không reset -> 32 quân chia sẻ ~33 material */ }
   function mat(color, metal, rough, extra) {
+    var sig = '';
+    if (color && color.getHex) sig += color.getHex().toString(16); else sig += '' + color;
+    sig += '|' + metal + '|' + rough;
+    if (extra) {
+      for (var k in extra) {
+        var v = extra[k];
+        if (k === 'normalMap' || k === 'roughnessMap' || k === 'bumpMap' || k === 'map' || k === 'emissiveMap')
+          sig += '|' + k + (v && v.uuid ? v.uuid : 'n');
+        else if (k === 'normalScale' && v && v.x !== undefined) sig += '|ns' + v.x;
+        else if (v && v.isColor) sig += '|' + k + v.getHex().toString(16);
+        else if (v && typeof v === 'object') sig += '|' + k + 'o';
+        else sig += '|' + k + v;
+      }
+    }
+    var hit = _matCache[sig];
+    if (hit) return hit;
     var m = new THREE.MeshStandardMaterial({
       color: color, metalness: metal, roughness: rough,
       envMapIntensity: metal > 0.3 ? 1.55 : 0.95
     });
-    if (extra) for (var k in extra) m[k] = extra[k];
+    if (extra) for (var k2 in extra) m[k2] = extra[k2];
+    m.userData.__sig = sig;
+    _matCache[sig] = m;
     return m;
   }
 
@@ -6033,16 +6057,16 @@ var Warriors = (function () {
 
   /* ---- hình học hữu cơ dùng chung (cache theo key) — segment gấp đôi ---- */
   function capsule(key, r, len, radial) {
-    return G(key, function () { return new THREE.CapsuleGeometry(r, len, 10, radial || 24); });
+    return G(key, function () { return new THREE.CapsuleGeometry(r, len, 4, Math.min(radial || 24, 12)); });
   }
   function sphere(key, r, w, h) {
-    return G(key, function () { return new THREE.SphereGeometry(r, w || 26, h || 20); });
+    return G(key, function () { return new THREE.SphereGeometry(r, Math.min(w || 26, 14), Math.min(h || 20, 10)); });
   }
   function cyl(key, rt, rb, h, seg) {
-    return G(key, function () { return new THREE.CylinderGeometry(rt, rb, h, seg || 32); });
+    return G(key, function () { return new THREE.CylinderGeometry(rt, rb, h, Math.min(seg || 32, 14)); });
   }
   function torus(key, r, t, seg) {
-    return G(key, function () { return new THREE.TorusGeometry(r, t, 14, seg || 40); });
+    return G(key, function () { return new THREE.TorusGeometry(r, t, 14, Math.min(seg || 18, 10)); });
   }
   function cone(key, r, h, seg) {
     return G(key, function () { return new THREE.ConeGeometry(r, h, seg || 24); });
@@ -6051,7 +6075,7 @@ var Warriors = (function () {
     return G(key, function () {
       var v = [];
       for (var i = 0; i < pts.length; i++) v.push(new THREE.Vector2(pts[i][0], pts[i][1]));
-      return new THREE.LatheGeometry(v, seg || 40);
+      return new THREE.LatheGeometry(v, Math.min(seg || 40, 20));
     });
   }
   function extrude(key, pts, depth, bevel) {
@@ -6169,7 +6193,8 @@ var Warriors = (function () {
     // vòng sáng dưới chân — nhận diện phe từ mọi góc & khoảng cách
     var g3 = G('teamRing' + r, function () { return new THREE.RingGeometry(r * 1.02, r * 1.26, 48); });
     var tr = new THREE.Mesh(g3, new THREE.MeshBasicMaterial({
-      color: P.glow, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false
+      color: new THREE.Color(P.glow).multiplyScalar(2.15), transparent: true, opacity: 0.5,
+      side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending
     }));
     tr.rotation.x = -Math.PI / 2;
     tr.position.y = 0.005;
@@ -6704,7 +6729,7 @@ var Warriors = (function () {
     addNS(staffG, sphere('bOrb', 0.042, 22, 16), orbM, 0, 0.245, 0);
     addNS(staffG, sphere('bOrbShell', 0.049, 20, 14), mat(0xcfe4ff, 0, 0.06, { transparent: true, opacity: 0.22, depthWrite: false, roughness: 0.05, metalness: 0.1 }), 0, 0.245, 0);
     var glow = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: glowTexture(), color: P.glow, transparent: true, opacity: 0.75,
+      map: glowTexture(), color: new THREE.Color(P.glow).multiplyScalar(2.1), transparent: true, opacity: 0.85,
       blending: THREE.AdditiveBlending, depthWrite: false
     }));
     glow.scale.set(0.24, 0.24, 1); glow.position.set(0, 0.245, 0);
@@ -7247,13 +7272,165 @@ var Warriors = (function () {
   }
 
   // trả về Group chiến binh — figure gốc tại y=0 (đáy đế)
-  function build(type, team) {
+  
+  /* =====================================================================
+     GỘP MESH THEO MATERIAL — giảm draw call
+     Mỗi quân cờ có hàng trăm chi tiết nhỏ (đinh tán, khuy, mũi giáp) là mesh
+     riêng -> ~150 draw call/quân x 32 quân = 4800 draw call => giật.
+     Gộp các mesh con TRỰC TIẾP cùng container + cùng material + cùng
+     castShadow thành 1 mesh. Pivot (parts.lLeg, parts.torso…) giữ nguyên
+     nên hoạt hình đi/đánh/chết không đổi. userData.parts không bị chạm.
+     ===================================================================== */
+  function _bakeMerge(list) {
+    var pos = [], nor = [], uv = [], idx = [], base = 0;
+    var mat3 = new THREE.Matrix3(), v3 = new THREE.Vector3();
+    for (var k = 0; k < list.length; k++) {
+      var child = list[k], g = child.geometry;
+      if (!g || !g.attributes || !g.attributes.position) continue;
+      child.updateMatrix();
+      var M = child.matrix;
+      mat3.getNormalMatrix(M);
+      var p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv;
+      for (var i = 0; i < p.count; i++) {
+        v3.fromBufferAttribute(p, i).applyMatrix4(M);
+        pos.push(v3.x, v3.y, v3.z);
+        if (n) { v3.fromBufferAttribute(n, i).applyMatrix3(mat3).normalize(); nor.push(v3.x, v3.y, v3.z); }
+        else nor.push(0, 1, 0);
+        if (u) uv.push(u.getX(i), u.getY(i));
+        else uv.push(0, 0);
+      }
+      if (g.index) {
+        var ix = g.index;
+        for (var j = 0; j < ix.count; j++) idx.push(base + ix.getX(j));
+      } else {
+        for (var j2 = 0; j2 < p.count; j2++) idx.push(base + j2);
+      }
+      base += p.count;
+    }
+    if (!pos.length) return null;
+    var out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    out.setIndex(idx);
+    out.computeBoundingSphere();
+    return out;
+  }
+
+  // gộp toàn bộ mesh trong 1 vùng pivot thành 1 mesh/material
+  var _MERGE_GEOS = ['SphereGeometry', 'CylinderGeometry', 'TorusGeometry', 'LatheGeometry', 'CapsuleGeometry', 'BufferGeometry'];
+
+  function _flattenRegion(root, inv, stopSet) {
+    var byMat = {}, order = [], meshes = [];
+    (function walk(o) {
+      for (var i = 0; i < o.children.length; i++) {
+        var c = o.children[i];
+        // KHÔNG đi vào 1 pivot khác: nó phải giữ mesh riêng để xoay độc lập
+        if (stopSet && stopSet.indexOf(c) >= 0) continue;
+        /* Chỉ gộp primitive hữu cơ (nhiều tam giác, nhiều bản trùng nhau).
+           Box/Cone/Plane giữ NGUYÊN vì: rẻ, ít bản, và hình học đặc trưng
+           (merlon Xe, mitra Tượng, thánh giá Vua) phải còn nhận dạng được. */
+        var _mergeable = !!(
+          c.isMesh && !c.isInstancedMesh && !c.isPoints && !c.isSprite &&
+          !Array.isArray(c.material) && c.material && c.material.uuid &&
+          c.geometry && c.geometry.attributes && c.geometry.attributes.position &&
+          _MERGE_GEOS.indexOf(c.geometry.type) >= 0
+        );
+        if (_mergeable) {
+          meshes.push(c);
+          var key = c.material.uuid + '|' + (c.castShadow ? 1 : 0);
+          if (!byMat[key]) { byMat[key] = { mat: c.material, cast: c.castShadow, list: [] }; order.push(key); }
+          byMat[key].list.push(c);
+        } else if (c.isGroup || (c.isMesh && c.children.length)) {
+          walk(c);
+        }
+      }
+    })(root);
+
+    if (!meshes.length) return 0;
+
+    // gộp theo material; nếu 1 material chỉ có 1 mesh thì vẫn giữ (không tốn gì)
+    var removed = 0;
+    for (var k = 0; k < order.length; k++) {
+      var b = byMat[order[k]];
+      if (b.list.length < 1) continue;
+
+      var pos = [], nor = [], uv = [], idx = [], base = 0;
+      var n3 = new THREE.Matrix3(), v3 = new THREE.Vector3();
+      for (var j = 0; j < b.list.length; j++) {
+        var ch = b.list[j];
+        ch.updateWorldMatrix(true, false);
+        var M = new THREE.Matrix4().multiplyMatrices(inv, ch.matrixWorld);
+        n3.getNormalMatrix(M);
+        var g = ch.geometry, p = g.attributes.position, nn = g.attributes.normal, uu = g.attributes.uv;
+        for (var i = 0; i < p.count; i++) {
+          v3.fromBufferAttribute(p, i).applyMatrix4(M); pos.push(v3.x, v3.y, v3.z);
+          if (nn) { v3.fromBufferAttribute(nn, i).applyMatrix3(n3).normalize(); nor.push(v3.x, v3.y, v3.z); }
+          else nor.push(0, 1, 0);
+          if (uu) uv.push(uu.getX(i), uu.getY(i)); else uv.push(0, 0);
+        }
+        if (g.index) { var ix = g.index; for (var q = 0; q < ix.count; q++) idx.push(base + ix.getX(q)); }
+        else { for (var q2 = 0; q2 < p.count; q2++) idx.push(base + q2); }
+        base += p.count;
+      }
+      if (!pos.length) continue;
+      var ng = new THREE.BufferGeometry();
+      ng.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      ng.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+      ng.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      ng.setIndex(idx);
+      ng.computeBoundingSphere();
+      var mm = new THREE.Mesh(ng, b.mat);
+      mm.castShadow = b.cast;
+      mm.receiveShadow = false;
+      // gỡ mesh gốc khỏi cây
+      for (var r = 0; r < b.list.length; r++) {
+        var o2 = b.list[r];
+        if (o2.parent) o2.parent.remove(o2);
+        removed++;
+      }
+      root.add(mm);
+    }
+    return removed;
+  }
+
+  /* Gộp theo VÙNG PIVOT: mỗi vùng (torso/head/lLeg/rLeg/lArm/rArm/cape/style)
+     được làm phẳng thành ~1 mesh/material. Không gộp xuyên vùng vì các vùng
+     quay độc lập khi hoạt hình. Node trong userData.parts giữ nguyên. */
+  function mergeByParts(fig, parts) {
+    fig.updateWorldMatrix(true, true);
+    // danh sách mọi pivot (parts.* là Object3D) để làm ranh giới gộp
+    var partNodes = [];
+    for (var k in parts) {
+      var pn = parts[k];
+      if (pn && pn.isObject3D) partNodes.push(pn);
+    }
+    var saved = 0;
+    for (var i = 0; i < partNodes.length; i++) {
+      var node = partNodes[i];
+      if (!node.parent) continue;
+      node.updateWorldMatrix(true, true);
+      var inv = new THREE.Matrix4().copy(node.matrixWorld).invert();
+      // stopSet: các pivot khác nằm BÊN TRONG node này (vd head nằm trong torso)
+      var stop = [];
+      for (var j = 0; j < partNodes.length; j++) {
+        if (partNodes[j] !== node && partNodes[i].getObjectById && node.getObjectById(partNodes[j].id)) stop.push(partNodes[j]);
+      }
+      saved += _flattenRegion(node, inv, stop);
+    }
+    return saved;
+  }
+
+function build(type, team) {
+    _matReset();                        // material dùng chung trong 1 quân -> gộp được mesh
     var spec = SPECS[type] || SPECS.p;
     var P = palette(team);
     var fig = new THREE.Group();
     var parts = {};
     spec.fn(fig, P, parts);
     contactShadow(fig, 0.30);
+    // gộp mesh theo vùng pivot -> giảm mạnh draw call (chống giật)
+    mergeByParts(fig, parts);
     // thu thập material để khi chết có thể làm mờ dần
     var mats = [];
     fig.traverse(function (o) {
@@ -7294,8 +7471,11 @@ var Scene3D = (function () {
   // highlight
   var hlLast = [], hlSel, hlHover, hlCheck, legalPool = [];
   var squaresMesh, groundMesh;
-  var sparks = [], rings = [];
+  var sparks = [], rings = [], slashes = [];
+  var motes = null, moteVel = [];
   var glowWhite; // (unused placeholder)
+  var cine = { on: false, t: 0, dur: 2.15, saved: null, back: false };
+  var _csTex = null, _csGeo = null, _csMat = null;
 
   var ASSET = (typeof ASSETS !== 'undefined') ? ASSETS : { wood: '', marble: '' };
   var woodTex = null, marbleTex = null, squaresTex = null;
@@ -7538,9 +7718,10 @@ var Scene3D = (function () {
     squaresTex.colorSpace = THREE.SRGBColorSpace;
     squaresTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
     var sqMat = new THREE.MeshPhysicalMaterial({
-      map: squaresTex, metalness: 0.10, roughness: 0.34,
-      clearcoat: 1.0, clearcoatRoughness: 0.14, reflectivity: 0.55,
-      envMapIntensity: 1.15
+      // Gỗ đánh satin, không phủ clearcoat gương: giữ vân/ô rõ dưới đèn studio.
+      map: squaresTex, metalness: 0.02, roughness: 0.56,
+      clearcoat: 0.18, clearcoatRoughness: 0.46, reflectivity: 0.22,
+      envMapIntensity: 0.58
     });
     squaresMesh = new THREE.Mesh(new THREE.PlaneGeometry(8, 8), sqMat);
     squaresMesh.rotation.x = -Math.PI / 2;
@@ -7573,7 +7754,7 @@ var Scene3D = (function () {
       var m = new THREE.Mesh(
         new THREE.PlaneGeometry(0.98, 0.98),
         new THREE.MeshBasicMaterial({
-          color: 0xe9c46a, transparent: true, opacity: 0.30,
+          color: new THREE.Color(0xe9c46a).multiplyScalar(1.35), transparent: true, opacity: 0.30,
           depthWrite: false, side: THREE.DoubleSide
         })
       );
@@ -7587,7 +7768,7 @@ var Scene3D = (function () {
     // vòng sáng quanh quân được chọn
     hlSel = new THREE.Mesh(
       new THREE.TorusGeometry(0.4, 0.028, 10, 40),
-      new THREE.MeshBasicMaterial({ color: 0xffd97a, transparent: true, opacity: 0.95, depthWrite: false })
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffd97a).multiplyScalar(2.0), transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending })
     );
     hlSel.rotation.x = -Math.PI / 2;
     hlSel.position.y = BOARD_Y + 0.006;
@@ -7618,7 +7799,7 @@ var Scene3D = (function () {
     for (var j = 0; j < 44; j++) {
       var dot = new THREE.Mesh(
         new THREE.CircleGeometry(0.13, 24),
-        new THREE.MeshBasicMaterial({ color: 0x9fe08a, transparent: true, opacity: 0.8, depthWrite: false })
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0x9fe08a).multiplyScalar(1.7), transparent: true, opacity: 0.8, depthWrite: false })
       );
       dot.rotation.x = -Math.PI / 2;
       dot.position.y = BOARD_Y + 0.006;
@@ -7629,7 +7810,7 @@ var Scene3D = (function () {
     for (var k = 0; k < 20; k++) {
       var ring = new THREE.Mesh(
         new THREE.RingGeometry(0.36, 0.45, 32),
-        new THREE.MeshBasicMaterial({ color: 0xff6a55, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide })
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff6a55).multiplyScalar(1.7), transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide })
       );
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = BOARD_Y + 0.006;
@@ -7707,7 +7888,7 @@ var Scene3D = (function () {
     }
     geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
     var m = new THREE.PointsMaterial({
-      color: color || 0xffd27a, size: 0.075, transparent: true, opacity: 1,
+      color: new THREE.Color(color || 0xffd27a).multiplyScalar(2.3), size: 0.085, transparent: true, opacity: 1,
       blending: THREE.AdditiveBlending, depthWrite: false
     });
     var pts = new THREE.Points(geo, m);
@@ -7720,7 +7901,7 @@ var Scene3D = (function () {
     var m = new THREE.Mesh(
       new THREE.RingGeometry(0.12, 0.17, 28),
       new THREE.MeshBasicMaterial({
-        color: color || 0xffc46a, transparent: true, opacity: 0.9,
+        color: new THREE.Color(color || 0xffc46a).multiplyScalar(2.4), transparent: true, opacity: 0.9,
         blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
       })
     );
@@ -7738,6 +7919,76 @@ var Scene3D = (function () {
     flashLight.position.copy(pos);
     flashLight.color.set(color || 0xffcc88);
     flashLight.intensity = intensity || 14;
+  }
+
+  function contactShadow(holder, radius) {
+    if (!_csTex) {
+      var c = document.createElement('canvas'); c.width = c.height = 128;
+      var g = c.getContext('2d');
+      var rg = g.createRadialGradient(64, 64, 3, 64, 64, 64);
+      rg.addColorStop(0, 'rgba(0,0,0,0.75)');
+      rg.addColorStop(0.42, 'rgba(0,0,0,0.46)');
+      rg.addColorStop(0.78, 'rgba(0,0,0,0.12)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = rg; g.fillRect(0, 0, 128, 128);
+      _csTex = new THREE.CanvasTexture(c);
+      _csGeo = new THREE.PlaneGeometry(1, 1);
+      _csMat = new THREE.MeshBasicMaterial({ map: _csTex, transparent: true, depthWrite: false, opacity: 0.62 });
+    }
+    var m = new THREE.Mesh(_csGeo, _csMat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = 0.0025;
+    var d = (radius || 0.5) * 2.05;
+    m.scale.set(d, d, 1);
+    m.renderOrder = 0;
+    holder.add(m);
+    return m;
+  }
+
+  function slashFx(pos, yaw, color) {
+    var geo = new THREE.RingGeometry(0.30, 0.62, 22, 1, -0.9, 1.8);
+    var m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      color: new THREE.Color(color || 0xffe2a8).multiplyScalar(2.2),
+      transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending,
+      depthWrite: false, side: THREE.DoubleSide
+    }));
+    m.position.copy(pos);
+    m.rotation.y = (yaw || 0) + Math.PI / 2;
+    m.rotation.z = -0.45;
+    m.renderOrder = 6;
+    scene.add(m);
+    slashes.push({ mesh: m, t: 0, life: 0.22 });
+  }
+
+  function buildMotes() {
+    try {
+      var N = 84, arr = new Float32Array(N * 3);
+      moteVel = [];
+      for (var i = 0; i < N; i++) {
+        var a = Math.random() * Math.PI * 2, r = 1.2 + Math.random() * 6.0;
+        arr[i * 3] = Math.cos(a) * r;
+        arr[i * 3 + 1] = 0.35 + Math.random() * 3.1;
+        arr[i * 3 + 2] = Math.sin(a) * r;
+        moteVel.push({ y: 0.045 + Math.random() * 0.075, ph: Math.random() * 6.28, x0: arr[i * 3], z0: arr[i * 3 + 2] });
+      }
+      var geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+      var c = document.createElement('canvas'); c.width = c.height = 32;
+      var g = c.getContext('2d');
+      var rg = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+      rg.addColorStop(0, 'rgba(255,240,210,1)');
+      rg.addColorStop(0.5, 'rgba(255,230,190,0.45)');
+      rg.addColorStop(1, 'rgba(255,230,190,0)');
+      g.fillStyle = rg; g.fillRect(0, 0, 32, 32);
+      var tex = new THREE.CanvasTexture(c);
+      var mat = new THREE.PointsMaterial({
+        map: tex, color: 0xffe2b8, size: 0.034, transparent: true, opacity: 0.5,
+        blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true
+      });
+      motes = new THREE.Points(geo, mat);
+      motes.frustumCulled = false;
+      scene.add(motes);
+    } catch (e) { motes = null; }
   }
 
   function shake(amp) { shakeAmp = Math.max(shakeAmp, amp); shakeT = 0.35; }
@@ -7777,6 +8028,34 @@ var Scene3D = (function () {
         rings.splice(j, 1);
       }
     }
+    // vệt chém
+    for (var si = slashes.length - 1; si >= 0; si--) {
+      var sl = slashes[si];
+      sl.t += dt;
+      var sp2 = Math.min(1, sl.t / sl.life);
+      sl.mesh.material.opacity = Math.max(0, 0.95 * (1 - sp2));
+      var ss = 0.72 + sp2 * 0.55;
+      sl.mesh.scale.set(ss, ss, ss);
+      sl.mesh.rotation.z = -0.45 + sp2 * 0.9;
+      if (sl.t >= sl.life) {
+        scene.remove(sl.mesh);
+        sl.mesh.geometry.dispose(); sl.mesh.material.dispose();
+        slashes.splice(si, 1);
+      }
+    }
+    // bụi sáng lơ lửng
+    if (motes) {
+      var mp = motes.geometry.attributes.position;
+      var mm = mp.array, tt = performance.now() * 0.001;
+      for (var mi = 0; mi < moteVel.length; mi++) {
+        mm[mi * 3 + 1] += moteVel[mi].y * dt;
+        if (mm[mi * 3 + 1] > 3.7) { mm[mi * 3 + 1] = 0.3; }
+        mm[mi * 3] = moteVel[mi].x0 + Math.sin(tt * 0.35 + moteVel[mi].ph) * 0.18;
+        mm[mi * 3 + 2] = moteVel[mi].z0 + Math.cos(tt * 0.28 + moteVel[mi].ph) * 0.18;
+      }
+      mp.needsUpdate = true;
+      motes.material.opacity = 0.42 + Math.sin(tt * 0.9) * 0.08;
+    }
     // đèn chớp
     if (flashLight && flashLight.intensity > 0)
       flashLight.intensity = Math.max(0, flashLight.intensity - dt * 90);
@@ -7789,7 +8068,35 @@ var Scene3D = (function () {
   }
 
   /* ===================== camera ===================== */
+  function cineCapture(x, z) {
+    if (!camera) return;
+    if (!cine.on || !cine.saved) {
+      cine.saved = { theta: camT.theta, phi: camT.phi, radius: camT.radius, tx: camT.tx, ty: camT.ty, tz: camT.tz };
+    }
+    cine.on = true; cine.t = 0; cine.back = false;
+    camT.theta = camT.theta + 0.34;
+    camT.phi = 0.44;
+    camT.radius = Math.max(6.8, Math.min(camT.radius * 0.60, 8.4));
+    camT.tx = x * 0.72; camT.ty = 0.62; camT.tz = z * 0.72;
+  }
+  function cancelCine(restore) {
+    if (!cine.on) return;
+    if (restore && cine.saved) {
+      camT.theta = cine.saved.theta; camT.phi = cine.saved.phi; camT.radius = cine.saved.radius;
+      camT.tx = cine.saved.tx; camT.ty = cine.saved.ty; camT.tz = cine.saved.tz;
+    }
+    cine.on = false; cine.saved = null; cine.back = false;
+  }
   function updateCamera(dt) {
+    if (cine.on) {
+      cine.t += dt;
+      if (!cine.back && cine.t >= 1.18 && cine.saved) {
+        cine.back = true;
+        camT.theta = cine.saved.theta; camT.phi = cine.saved.phi; camT.radius = cine.saved.radius;
+        camT.tx = cine.saved.tx; camT.ty = cine.saved.ty; camT.tz = cine.saved.tz;
+      }
+      if (cine.back && cine.t >= cine.dur) { cine.on = false; cine.saved = null; }
+    }
     var k = 1 - Math.pow(0.0001, dt);   // damping mịn
     cam.theta += (camT.theta - cam.theta) * k;
     cam.phi += (camT.phi - cam.phi) * k;
@@ -7897,10 +8204,10 @@ var Scene3D = (function () {
     raycaster = new THREE.Raycaster();
 
     // ánh sáng
-    hemi = new THREE.HemisphereLight(0xbfd0e8, 0x35291e, 0.55);
+    hemi = new THREE.HemisphereLight(0xbfd0e8, 0x35291e, 0.42);
     scene.add(hemi);
 
-    keyLight = new THREE.DirectionalLight(0xfff0d8, 2.05);
+    keyLight = new THREE.DirectionalLight(0xfff0d8, 1.95);
     keyLight.position.set(-6.5, 11, 5.5);
     keyLight.castShadow = true;
     var sm = Math.min(window.innerWidth, window.innerHeight) < 720 ? 2048 : 4096;
@@ -7913,20 +8220,22 @@ var Scene3D = (function () {
     keyLight.shadow.radius = 3;
     scene.add(keyLight); scene.add(keyLight.target);
 
-    fillLight = new THREE.DirectionalLight(0xa9c6ff, 0.5);
+    fillLight = new THREE.DirectionalLight(0xa9c6ff, 0.42);
     fillLight.position.set(7, 5, -6);
     scene.add(fillLight);
 
-    rimLight = new THREE.DirectionalLight(0xffd9a5, 0.85);
+    rimLight = new THREE.DirectionalLight(0xffd9a5, 0.80);
     rimLight.position.set(0, 4, -9);
     scene.add(rimLight);
 
     // đèn spot có gobo: vệt sáng chéo trên sàn quanh bàn (chiều sâu + không khí)
     try {
       var gobo = makeGoboTexture();
+      // Hai nguồn sáng lệch trục, không chồng hình nón thành đốm trắng giữa bàn.
+      // Key light chính vẫn giữ chất kim loại; spot chỉ tạo viền sáng nhẹ hai bên.
       var spots = [
-        { p: [0, 11.5, 0], t: [0, 0, 0], c: 0xfff6ea, i: 3.2, a: 0.95 },
-        { p: [0, 9.0, 0], t: [0, 0, 0], c: 0xe8f0ff, i: 1.6, a: 1.20 }
+        { p: [-4.2, 8.5, 4.8], t: [-1.8, 0, 1.2], c: 0xffedcf, i: 1.05, a: 1.15 },
+        { p: [4.0, 7.5, -4.4], t: [1.8, 0, -1.2], c: 0xdce8ff, i: 0.42, a: 1.28 }
       ];
       spots.forEach(function (sp) {
         var L = new THREE.SpotLight(sp.c, sp.i, 26, sp.a, 0.9, 1.4);
@@ -7938,17 +8247,32 @@ var Scene3D = (function () {
       });
     } catch (e) { /* spot gobo không hỗ trợ -> bỏ qua */ }
 
-    // environment (PMREM) cho kim loại
+    // environment (PMREM): phòng studio HDRI chuẩn của three (RoomEnvironment)
+    // cho kim loại/gỗ phản chiếu thật; fallback về env canvas nếu lỗi.
     try {
       var pmrem = new THREE.PMREMGenerator(renderer);
-      var envSrc = makeEnvTexture();
-      scene.environment = pmrem.fromEquirectangular(envSrc).texture;
+      if (THREEPP && THREEPP.RoomEnvironment) {
+        var room = new THREEPP.RoomEnvironment(renderer);
+        scene.environment = pmrem.fromScene(room, 0.04).texture;
+        room.dispose();
+      } else {
+        var envSrc = makeEnvTexture();
+        scene.environment = pmrem.fromEquirectangular(envSrc).texture;
+        envSrc.dispose();
+      }
       pmrem.dispose();
-      envSrc.dispose();
-    } catch (e) { /* fallback: không env */ }
+    } catch (e) {
+      try {
+        var pmrem2 = new THREE.PMREMGenerator(renderer);
+        var envSrc2 = makeEnvTexture();
+        scene.environment = pmrem2.fromEquirectangular(envSrc2).texture;
+        pmrem2.dispose(); envSrc2.dispose();
+      } catch (e2) { /* fallback: không env */ }
+    }
 
     buildBoard();
     buildHighlights();
+    buildMotes();
     resize();
     return true;
   }
@@ -7988,7 +8312,10 @@ var Scene3D = (function () {
     pickSquare: pickSquare, project: project, projectSquare: projectSquare,
     setLastMove: setLastMove, setSelection: setSelection, setHover: setHover,
     setCheck: setCheck, setLegalMoves: setLegalMoves,
-    spark: spark, ringFx: ringFx, flash: flash, shake: shake,
+    spark: spark, ringFx: ringFx, slashFx: slashFx, flash: flash, shake: shake,
+    contactShadow: contactShadow,
+    cineCapture: cineCapture, cancelCine: cancelCine,
+    get cineActive() { return cine.on; },
     flip: flip,
     cam: cam, camT: camT
   };
@@ -8019,6 +8346,7 @@ var Game = (function () {
   var idSeq = 1;
   var anims = [];
   var hitstopT = 0;
+  var slowT = 0;
   var clock = 0;
   var hooks = {
     refresh: function () {}, thinking: function () {}, over: function () {},
@@ -8063,6 +8391,7 @@ var Game = (function () {
 
     var fig = Warriors.build(type, color);
     holder.add(fig);
+    Scene3D.contactShadow(holder, type === 'p' ? 0.44 : 0.54);
 
     var piece = {
       id: idSeq++, color: color, type: type, sq: sq, alive: true,
@@ -8222,7 +8551,10 @@ var Game = (function () {
         AudioFX.clash();
         AudioFX.spark();
         var chest = new THREE.Vector3(dp.x, Scene3D.BOARD_Y + 0.45, dp.z);
+        var yawAtk = Math.atan2(dp.x - ap.x, dp.z - ap.z);
+        Scene3D.slashFx(new THREE.Vector3(ex, Scene3D.BOARD_Y + 0.45, ez), yawAtk, 0xffe2a8);
         Scene3D.spark(chest, 0xffd27a);
+        Scene3D.spark(new THREE.Vector3(dp.x, Scene3D.BOARD_Y + 0.5, dp.z), 0xffb066);
         Scene3D.ringFx(chest, 0xffc46a);
         Scene3D.flash(chest, 0xffddaa, 16);
         Scene3D.shake(0.055);
@@ -8263,6 +8595,27 @@ var Game = (function () {
   function deathAnim(defender, killerPos) {
     var fig = defender.fig;
     var mats = fig.userData.mats || [];
+    /* Material đã được chia sẻ giữa các quân (giảm draw call) -> mỗi quân
+       phải clone riêng khi chết, nếu không cả 2 phe cùng mờ theo. */
+    if (!fig.userData.__ownMats) {
+      var cloneMap = new Map();
+      fig.traverse(function (o) {
+        if (!o.isMesh || !o.material || Array.isArray(o.material)) return;
+        var src = o.material, cl = cloneMap.get(src.uuid);
+        if (!cl) { cl = src.clone(); cloneMap.set(src.uuid, cl); }
+        o.material = cl;
+      });
+      var own = [];
+      fig.traverse(function (o) {
+        if (o.material && !Array.isArray(o.material) && own.indexOf(o.material) < 0) own.push(o.material);
+      });
+      fig.userData.__ownMats = own;
+      fig.userData.mats = own;
+      mats = own;
+    } else {
+      mats = fig.userData.__ownMats;
+      fig.userData.mats = mats;
+    }
     mats.forEach(function (m) { m.transparent = true; m.opacity = 1; });
     // ngã ngược về hướng đánh
     var dp = defender.holder.position;
@@ -8441,6 +8794,7 @@ var Game = (function () {
   }
 
   function restore(snap) {
+    Scene3D.cancelCine(true); slowT = 0; hitstopT = 0;
     state.b = snap.state.b.slice();
     state.turn = snap.state.turn;
     state.cast = snap.state.cast;
@@ -8549,6 +8903,9 @@ var Game = (function () {
       AudioFX.castle();
       animP = Promise.all(tasks);
     } else if (defender) {
+      var cp = sqPos(m.t);
+      Scene3D.cineCapture(cp.x, cp.z);
+      slowT = 0.5;
       animP = combat(attacker, defender, m.t);
     } else {
       var tp = sqPos(m.t);
@@ -8598,7 +8955,12 @@ var Game = (function () {
       for (var i = 0; i < pieces.length; i++)
         if (pieces[i].alive && pieces[i].type === 'k' && pieces[i].color === loser) { king = pieces[i]; break; }
       var killerPos = lastAttacker ? lastAttacker.holder.position : new THREE.Vector3(0, 0, 0);
-      if (king) deathAnim(king, killerPos);
+      if (king) {
+        var kp2 = king.holder.position;
+        Scene3D.cineCapture(kp2.x, kp2.z);
+        slowT = 0.6;
+        deathAnim(king, killerPos);
+      }
       setTimeout(function () { AudioFX.win(); }, 700);
       hooks.over(st);
     } else {
@@ -8723,14 +9085,17 @@ var Game = (function () {
       aiThinking = true;
       hooks.thinking(true);
       var lgen = ++aiGen;
-      setTimeout(function () {
+      var askLLM = function () {
         if (lgen !== aiGen || over || busy) { aiThinking = false; hooks.thinking(false); return; }
         LLMBattle.pickMove(state, diff, history).then(function (res) {
           if (lgen !== aiGen || over) { aiThinking = false; hooks.thinking(false); return; }
           aiThinking = false; hooks.thinking(false);
           if (res && res.move) applyMove(res.move);
         }, function () { aiThinking = false; hooks.thinking(false); });
-      }, LLMBattle.delayMs());
+      };
+      // KHÔNG chờ giả: model được gọi ngay khi tới lượt; thời gian suy nghĩ tuỳ model/API.
+      var waitLLM = window.LLMBattle.delayMs ? LLMBattle.delayMs() : 0;
+      if (waitLLM > 0) setTimeout(askLLM, waitLLM); else askLLM();
       return;
     }
     var aiColor = mode === 'ai' ? 'b' : 'w';
@@ -8786,6 +9151,7 @@ var Game = (function () {
 
   /* ==================== ván mới ==================== */
   function newGame(newMode, newDiff) {
+    Scene3D.cancelCine(true); slowT = 0; hitstopT = 0;
     if (newMode) mode = newMode;
     if (newDiff) diff = newDiff;
     aiGen++;
@@ -8816,8 +9182,9 @@ var Game = (function () {
   /* ==================== tick ==================== */
   function tick(realDt) {
     clock += realDt;
-    var dt = hitstopT > 0 ? realDt * 0.08 : realDt;
-    if (hitstopT > 0) hitstopT -= realDt;
+    var dt = realDt;
+    if (hitstopT > 0) { dt = realDt * 0.08; hitstopT -= realDt; }
+    else if (slowT > 0) { dt = realDt * 0.42; slowT -= realDt; }
 
     // tween engine
     for (var i = anims.length - 1; i >= 0; i--) {
@@ -8850,6 +9217,7 @@ var Game = (function () {
 
   /* ==================== load FEN (test / tùy biến) ==================== */
   function loadFen(fen) {
+    Scene3D.cancelCine(true); slowT = 0; hitstopT = 0;
     aiGen++;
     runId++;
     aiThinking = false;
@@ -8939,7 +9307,7 @@ var LLMBattle = (function () {
     custom: { label: 'URL tuỳ chỉnh (OpenAI-compatible)', url: '', models: [] }
   };
 
-  var cfg = { prov: 'openrouter', key: '', url: '', modelW: 'openai/gpt-4o-mini', modelB: 'anthropic/claude-3.5-haiku', speed: 1.5 };
+  var cfg = { prov: 'openrouter', key: '', url: '', modelW: 'openai/gpt-4o-mini', modelB: 'anthropic/claude-3.5-haiku' };
   var running = false, pendingSteps = 0;
   var proxyOK = false;
   var el = {};
@@ -8962,37 +9330,57 @@ var LLMBattle = (function () {
 
   function mkErr(status, text) {
     var e = new Error('HTTP ' + status + ': ' + String(text || '').slice(0, 140));
+    e.status = status;
     e.fatal = (status === 400 || status === 401 || status === 403 || status === 404);
     return e;
   }
   function parseContent(text) {
     var j = JSON.parse(text);
     var t = '';
-    if (j.choices && j.choices[0] && j.choices[0].message) t = j.choices[0].message.content || '';
+    var msg = j.choices && j.choices[0] && j.choices[0].message;
+    if (msg) {
+      t = msg.content || '';
+      if (typeof t !== 'string') t = JSON.stringify(t);
+      // model suy luận (deepseek-r1, o-series...): nội dung có thể nằm ở reasoning_content
+      if (!t && (msg.reasoning_content || msg.reasoning)) t = msg.reasoning_content || msg.reasoning;
+    }
     else if (typeof j.output_text === 'string') t = j.output_text;
     else if (j.error) throw mkErr(j.error.code || 500, j.error.message || JSON.stringify(j.error));
     var tok = (j.usage && (j.usage.completion_tokens || j.usage.output_tokens)) || 0;
-    return { text: String(t).trim(), tokens: tok };
+    var fin = (j.choices && j.choices[0] && j.choices[0].finish_reason) || '';
+    return { text: String(t).trim(), tokens: tok, finish: fin };
   }
+
+  // Model được suy nghĩ bao lâu cũng được: KHÔNG timeout phía client,
+  // max_tokens rộng để model phân tích sâu rồi chốt nước đi mạnh nhất.
+  var MAX_TOKENS = 4096;
 
   function callLLM(messages, opts) {
     var prov = PROVIDERS[cfg.prov] || PROVIDERS.openrouter;
     var url = cfg.prov === 'custom' ? (cfg.url || '') : prov.url;
     if (!url) return Promise.reject(new Error('Chưa có URL API'));
-    var body = JSON.stringify({
-      model: opts.model, messages: messages, stream: false,
-      temperature: opts.temperature == null ? 0.9 : opts.temperature,
-      max_tokens: opts.maxTokens || 24
-    });
+    var payload = { model: opts.model, messages: messages, stream: false };
+    if (!opts.minimal) {
+      payload.temperature = opts.temperature == null ? 0.25 : opts.temperature;
+      payload.max_tokens = opts.maxTokens || MAX_TOKENS;
+    }
+    var body = JSON.stringify(payload);
     var headers = { 'Authorization': 'Bearer ' + cfg.key };
     if (cfg.prov === 'openrouter') { headers['HTTP-Referer'] = location.origin; headers['X-Title'] = 'Co Vua 3D'; }
+    // o-series / một số model từ chối temperature hoặc max_tokens → gọi lại không kèm tham số đó
+    function needMinimal(text) {
+      return !opts.minimal && /temperature|max_tokens|max_completion_tokens|unsupported/i.test(String(text || ''));
+    }
     return fetch(url, {
       method: 'POST',
       headers: Object.assign({ 'Content-Type': 'application/json' }, headers),
       body: body
     }).then(function (r) {
       return r.text().then(function (text) {
-        if (!r.ok) throw mkErr(r.status, text);
+        if (!r.ok) {
+          if (r.status === 400 && needMinimal(text)) return callLLM(messages, { model: opts.model, minimal: true });
+          throw mkErr(r.status, text);
+        }
         return parseContent(text);
       });
     }, function (netErr) {
@@ -9003,7 +9391,10 @@ var LLMBattle = (function () {
         body: JSON.stringify({ url: url, headers: headers, body: body })
       }).then(function (r) { return r.json(); }).then(function (j2) {
         if (j2.error) throw new Error('Proxy: ' + j2.error);
-        if (j2.status >= 400) throw mkErr(j2.status, j2.text);
+        if (j2.status >= 400) {
+          if (j2.status === 400 && needMinimal(j2.text)) return callLLM(messages, { model: opts.model, minimal: true });
+          throw mkErr(j2.status, j2.text);
+        }
         return parseContent(j2.text);
       });
     });
@@ -9024,13 +9415,15 @@ var LLMBattle = (function () {
     return out;
   }
 
-  function matchAnswer(answer, list) {
-    if (!answer) return null;
-    var s = String(answer).trim().replace(/^["'\s]+|["'\s]+$/g, '');
-    s = s.replace(/^\s*(nuoc|move|answer|cau tra loi|chon)\s*[:\-]?\s*/i, '');
+  function matchToken(token, list) {
+    if (!token) return null;
+    var s = String(token).trim().replace(/^["'\s]+|["'\s]+$/g, '');
+    s = s.replace(/^\s*(nuoc|move|final|answer|cau tra loi|chon)\s*[:\-]?\s*/i, '');
+    s = s.replace(/[\*\x60]+/g, '').trim();
+    if (!s) return null;
     var low = s.toLowerCase();
     // 1) UCI: e2e4 / e2-e4 / e2xe4 / e7e8q
-    var clean = low.replace(/[=\-x.,!?\s]/g, '');
+    var clean = low.replace(/[=\-x.,!?;:\s]/g, '');
     var m2 = clean.match(/([a-h][1-8])([a-h][1-8])([qrbn])?/);
     if (m2) {
       var uci = m2[1] + m2[2] + (m2[3] || '');
@@ -9042,7 +9435,7 @@ var LLMBattle = (function () {
       var c = list[j].san.replace(/[+#]/g, '').toLowerCase();
       if (c === sanTry) return list[j];
     }
-    // 3) số thứ tự trong danh sách: "7" / "7)" / "7."
+    // 3) số thứ tự trong danh sách: "7" / "7)" / "7." / "7: ..."
     var bare = s.match(/^(\d{1,3})\s*[.)]?$/);
     if (bare) {
       var n2 = parseInt(bare[1], 10);
@@ -9056,22 +9449,64 @@ var LLMBattle = (function () {
     return null;
   }
 
+  function matchAnswer(answer, list) {
+    if (!answer) return null;
+    var raw = String(answer).trim();
+    if (!raw) return null;
+    // 0) ưu tiên dòng chốt MOVE:/FINAL:/ANSWER: (lấy lần cuối cùng)
+    var marks = raw.match(/(?:^|\n)[^\n]{0,24}?(?:MOVE|FINAL(?:\s+MOVE)?|ANSWER|NUOC(?:\s+DI)?)\s*[:：]\s*[^\n]+/gi);
+    if (marks && marks.length) {
+      for (var mi = marks.length - 1; mi >= 0; mi--) {
+        var tail = marks[mi].replace(/^[\s\S]*?[:：]\s*/, '');
+        var hm = matchToken(tail, list);
+        if (hm) return hm;
+      }
+    }
+    // 1) câu trả lời ngắn gọn (kiểu cũ: "7", "Nf3", "e2e4")
+    if (raw.length <= 80) {
+      var hd = matchToken(raw, list);
+      if (hd) return hd;
+    }
+    // 2) dòng cuối
+    var lines = raw.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (lines.length) {
+      var hl = matchToken(lines[lines.length - 1], list);
+      if (hl) return hl;
+    }
+    // 3) quét từ cuối văn bản: UCI cuối cùng hợp lệ
+    var re = /([a-h][1-8])[=\-x]?([a-h][1-8])(?:=?([qrbn]))?/gi;
+    var found = [], mm;
+    while ((mm = re.exec(raw))) found.push(mm[0]);
+    for (var k = found.length - 1; k >= 0; k--) {
+      var hu = matchToken(found[k], list);
+      if (hu) return hu;
+    }
+    // 4) quét SAN từ cuối văn bản (30 từ cuối)
+    var words = raw.split(/[^A-Za-z0-9+#=\-]+/).filter(Boolean);
+    for (var w = words.length - 1; w >= 0 && w >= words.length - 30; w--) {
+      var hs = matchToken(words[w], list);
+      if (hs) return hs;
+    }
+    return null;
+  }
+
   function buildMessages(state, list, hist, turn, lastBad) {
     var fen = '';
     try { fen = Chess.toFen(state); } catch (e) { fen = '(khong doc duoc FEN)'; }
     var lines = [];
     for (var i = 0; i < list.length; i++) lines.push((i + 1) + '. ' + list[i].san + '  (' + list[i].uci + ')');
     var recent = '';
-    for (var k = Math.max(0, hist.length - 6); k < hist.length; k++) recent += (recent ? ' ' : '') + hist[k].san;
-    var sys = 'Ban la mot ki tuong co vua. Nhiem vu duy nhat: chon MOT nuoc di hop le tu danh sach. ' +
-      'Chi tra ve DUNG MOT chuoi: so thu tu cua nuoc di (vi du 7), hoac ky hieu nuoc di (vi du Nf3 hoac g1f3). ' +
-      'Khong giai thich, khong xuong dong thua.';
-    var usr = 'Nuoc di cua ben ' + (turn === 'w' ? 'TRANG' : 'DEN') + '.\n' +
+    for (var k = Math.max(0, hist.length - 16); k < hist.length; k++) recent += (recent ? ' ' : '') + hist[k].san;
+    var sys = 'Bạn là kiến trúc sư cờ vua mạnh, chơi hết mình để THẮNG. ' +
+      'Mỗi lượt hãy suy nghĩ thật kỹ — không giới hạn độ dài: đánh giá thế trận, mối đe dọa, chiến thuật, tính toán biến chính, so sánh vài ứng viên rồi chọn nước mạnh nhất. ' +
+      'Được phép phân tích dài trước khi trả lời. ' +
+      'BẮT BUỘC kết thúc bằng đúng một dòng cuối dạng: MOVE: <nước đi> (số thứ tự trong danh sách hoặc ký hiệu SAN/UCI hợp lệ).';
+    var usr = 'Nước đi của bên ' + (turn === 'w' ? 'TRẮNG' : 'ĐEN') + '.\n' +
       'FEN: ' + fen + '\n' +
-      (recent ? 'Dien bien gan nhat: ' + recent + '\n' : '') +
-      'Danh sach nuoc hop le:\n' + lines.join('\n') + '\n' +
-      (lastBad ? 'Cau tra loi truoc (' + lastBad + ') KHONG nam trong danh sach. Hay chon lai - chi tra ve so thu tu hoac ky hieu cua MOT nuoc trong danh sach.\n' : '') +
-      'Chon nuoc di (tra loi so thu tu hoac ky hieu):';
+      (recent ? 'Diễn biến gần nhất: ' + recent + '\n' : '') +
+      'Danh sách nước hợp lệ:\n' + lines.join('\n') + '\n' +
+      (lastBad ? 'Câu trả lời trước (' + lastBad + ') KHÔNG dùng được. Hãy chọn lại một nước trong danh sách.\n' : '') +
+      'Hãy phân tích kỹ để giành chiến thắng và chốt bằng dòng cuối: MOVE: <số thứ tự hoặc ký hiệu>';
     return [{ role: 'system', content: sys }, { role: 'user', content: usr }];
   }
 
@@ -9101,7 +9536,8 @@ var LLMBattle = (function () {
     function attempt(n) {
       if (n >= 3) return fallback(state, depth, 'het 3 luot thu');
       var msgs = buildMessages(state, list, hist, turn, lastBad);
-      return callLLM(msgs, { model: model, temperature: n === 0 ? 0.9 : 0.25, maxTokens: 24 }).then(function (res) {
+      setStatus('', model + ' đang suy nghĩ' + (n ? ' (lần ' + (n + 1) + '/3)' : '') + '…');
+      return callLLM(msgs, { model: model, temperature: n === 0 ? 0.25 : 0.1, maxTokens: MAX_TOKENS }).then(function (res) {
         var hit = matchAnswer(res.text, list);
         if (hit) {
           var ms = Date.now() - t0;
@@ -9162,8 +9598,6 @@ var LLMBattle = (function () {
     el.key.value = cfg.key;
     el.W.value = cfg.modelW;
     el.B.value = cfg.modelB;
-    el.speed.value = cfg.speed;
-    el.speedVal.textContent = cfg.speed + 's';
     fillModels();
   }
 
@@ -9193,14 +9627,14 @@ var LLMBattle = (function () {
       '<div class="llm-col"><div class="mini">Model Trắng</div><input id="llmW" class="llm-in" list="llmModelsW" placeholder="tên model" autocomplete="off"><datalist id="llmModelsW"></datalist></div>' +
       '<div class="llm-col"><div class="mini">Model Đen</div><input id="llmB" class="llm-in" list="llmModelsB" placeholder="tên model" autocomplete="off"><datalist id="llmModelsB"></datalist></div>' +
       '</div>' +
-      '<div class="llm-row"><div class="mini">Tốc độ: <span id="llmSpeedVal">1.5s</span>/nước</div><input id="llmSpeed" class="llm-range" type="range" min="0.3" max="6" step="0.1" value="1.5"></div>' +
+
       '<div class="llm-row btnrow">' +
       '<button id="llmStart" class="primary" type="button">Cho đấu</button>' +
       '<button id="llmStep" type="button">1 nước</button>' +
       '<button id="llmReset" type="button">Ván mới</button>' +
       '</div>' +
       '<div id="llmStatus" class="llm-status">Điền Khoá API + 2 model, rồi bấm Cho đấu. (Khoá chỉ lưu trong trình duyệt này.)</div>' +
-      '<div class="llm-note">Mọi nước đi được engine kiểm tra hợp lệ; model trả lời sai sẽ được hỏi lại, nếu fail sẽ chuyển máy dự phòng để ván đấu không bao giờ chết.</div>' +
+      '<div class="llm-note">Model được suy nghĩ thoải mái, không giới hạn thời gian và không có độ trễ chờ giả. Mọi nước đi được engine kiểm tra hợp lệ; trả lời sai sẽ được hỏi lại, nếu lỗi API mới chuyển máy dự phòng.</div>' +
       '</div>';
     var modeCard = seg.closest('.card');
     if (modeCard && modeCard.nextSibling) panel.insertBefore(card, modeCard.nextSibling);
@@ -9217,8 +9651,6 @@ var LLMBattle = (function () {
     el.B = document.getElementById('llmB');
     el.dlW = document.getElementById('llmModelsW');
     el.dlB = document.getElementById('llmModelsB');
-    el.speed = document.getElementById('llmSpeed');
-    el.speedVal = document.getElementById('llmSpeedVal');
     el.start = document.getElementById('llmStart');
     el.step = document.getElementById('llmStep');
     el.reset = document.getElementById('llmReset');
@@ -9253,10 +9685,6 @@ var LLMBattle = (function () {
     });
     el.W.addEventListener('change', function () { cfg.modelW = el.W.value.trim(); save(); });
     el.B.addEventListener('change', function () { cfg.modelB = el.B.value.trim(); save(); });
-    el.speed.addEventListener('input', function () {
-      cfg.speed = parseFloat(el.speed.value) || 1.5;
-      el.speedVal.textContent = cfg.speed + 's'; save();
-    });
     el.start.addEventListener('click', function () { if (window.AudioFX) { AudioFX.ui(); AudioFX.resume(); } if (running) pause(); else start(); });
     el.step.addEventListener('click', function () { if (window.AudioFX) AudioFX.ui(); step(); });
     el.reset.addEventListener('click', function () { if (window.AudioFX) AudioFX.ui(); reset(); });
@@ -9324,11 +9752,12 @@ var LLMBattle = (function () {
     start: start, pause: pause, step: step, reset: reset,
     isRunning: function () { return running; },
     allowNext: function () { if (running) return true; if (pendingSteps > 0) { pendingSteps--; return true; } return false; },
-    delayMs: function () { return Math.round((parseFloat(cfg.speed) || 1.5) * 1000); },
+    delayMs: function () { return 0; },   // không còn độ trễ chờ giả — model gọi ngay
     pickMove: pickMove,
     onGameEnd: function () { running = false; pendingSteps = 0; updButtons(); setStatus('', 'Ván đấu kết thúc — bấm Ván mới để đấu tiếp.'); },
     setCfg: function (patch) { for (var k in patch) cfg[k] = patch[k]; save(); syncInputs(); },
     getCfg: function () { var o = {}; for (var k in cfg) o[k] = (k === 'key' && cfg.key) ? '(da nhap)' : cfg[k]; return o; },
+    maxTokens: function () { return MAX_TOKENS; },
     isProxyOK: function () { return proxyOK; },
     providers: PROVIDERS
   };
@@ -9584,6 +10013,7 @@ var UI = (function () {
   function init() {
     canvas = document.getElementById('scene');
     if (Scene3D.init(canvas) === false) return;
+    initShadowThrottle();
 
     Game.init({
       refresh: function () { UI.refresh(); },
@@ -9597,6 +10027,7 @@ var UI = (function () {
     /* ---------- input ---------- */
     canvas.addEventListener('pointerdown', function (e) {
       AudioFX.ensure(); AudioFX.resume();
+      Scene3D.cancelCine(true);
       pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
       if (Object.keys(pointers).length === 2) {
         var ps = Object.keys(pointers).map(function (k) { return pointers[k]; });
@@ -9660,6 +10091,7 @@ var UI = (function () {
 
     canvas.addEventListener('wheel', function (e) {
       e.preventDefault();
+      Scene3D.cancelCine(true);
       Scene3D.camT.radius = clamp(Scene3D.camT.radius * Math.exp(e.deltaY * 0.0011), 5.5, 20);
     }, { passive: false });
 
@@ -9698,10 +10130,25 @@ var UI = (function () {
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
+  /* Shadow map cho cảnh gần như tĩnh: cập nhật mỗi 3 frame thay vì mỗi frame.
+     Giữ mapSize 4096 cho hình khối rõ, chỉ hạ tần suất render shadow. */
+  var _shadowTick = 0;
+  function initShadowThrottle() {
+    var R = Scene3D.renderer;
+    if (!R || !R.shadowMap) return;
+    R.shadowMap.autoUpdate = false;
+    R.shadowMap.needsUpdate = true;
+  }
+
   function loop(now) {
     var dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     Game.tick(dt);
+    var R = Scene3D.renderer;
+    if (R && R.shadowMap) {
+      _shadowTick++;
+      if (_shadowTick % 3 === 0) R.shadowMap.needsUpdate = true;
+    }
     Scene3D.render(dt);
     requestAnimationFrame(loop);
   }

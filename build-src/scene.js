@@ -23,8 +23,11 @@ var Scene3D = (function () {
   // highlight
   var hlLast = [], hlSel, hlHover, hlCheck, legalPool = [];
   var squaresMesh, groundMesh;
-  var sparks = [], rings = [];
+  var sparks = [], rings = [], slashes = [];
+  var motes = null, moteVel = [];
   var glowWhite; // (unused placeholder)
+  var cine = { on: false, t: 0, dur: 2.15, saved: null, back: false };
+  var _csTex = null, _csGeo = null, _csMat = null;
 
   var ASSET = (typeof ASSETS !== 'undefined') ? ASSETS : { wood: '', marble: '' };
   var woodTex = null, marbleTex = null, squaresTex = null;
@@ -267,9 +270,10 @@ var Scene3D = (function () {
     squaresTex.colorSpace = THREE.SRGBColorSpace;
     squaresTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
     var sqMat = new THREE.MeshPhysicalMaterial({
-      map: squaresTex, metalness: 0.10, roughness: 0.34,
-      clearcoat: 1.0, clearcoatRoughness: 0.14, reflectivity: 0.55,
-      envMapIntensity: 1.15
+      // Gỗ đánh satin, không phủ clearcoat gương: giữ vân/ô rõ dưới đèn studio.
+      map: squaresTex, metalness: 0.02, roughness: 0.56,
+      clearcoat: 0.18, clearcoatRoughness: 0.46, reflectivity: 0.22,
+      envMapIntensity: 0.58
     });
     squaresMesh = new THREE.Mesh(new THREE.PlaneGeometry(8, 8), sqMat);
     squaresMesh.rotation.x = -Math.PI / 2;
@@ -302,7 +306,7 @@ var Scene3D = (function () {
       var m = new THREE.Mesh(
         new THREE.PlaneGeometry(0.98, 0.98),
         new THREE.MeshBasicMaterial({
-          color: 0xe9c46a, transparent: true, opacity: 0.30,
+          color: new THREE.Color(0xe9c46a).multiplyScalar(1.35), transparent: true, opacity: 0.30,
           depthWrite: false, side: THREE.DoubleSide
         })
       );
@@ -316,7 +320,7 @@ var Scene3D = (function () {
     // vòng sáng quanh quân được chọn
     hlSel = new THREE.Mesh(
       new THREE.TorusGeometry(0.4, 0.028, 10, 40),
-      new THREE.MeshBasicMaterial({ color: 0xffd97a, transparent: true, opacity: 0.95, depthWrite: false })
+      new THREE.MeshBasicMaterial({ color: new THREE.Color(0xffd97a).multiplyScalar(2.0), transparent: true, opacity: 0.95, depthWrite: false, blending: THREE.AdditiveBlending })
     );
     hlSel.rotation.x = -Math.PI / 2;
     hlSel.position.y = BOARD_Y + 0.006;
@@ -347,7 +351,7 @@ var Scene3D = (function () {
     for (var j = 0; j < 44; j++) {
       var dot = new THREE.Mesh(
         new THREE.CircleGeometry(0.13, 24),
-        new THREE.MeshBasicMaterial({ color: 0x9fe08a, transparent: true, opacity: 0.8, depthWrite: false })
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0x9fe08a).multiplyScalar(1.7), transparent: true, opacity: 0.8, depthWrite: false })
       );
       dot.rotation.x = -Math.PI / 2;
       dot.position.y = BOARD_Y + 0.006;
@@ -358,7 +362,7 @@ var Scene3D = (function () {
     for (var k = 0; k < 20; k++) {
       var ring = new THREE.Mesh(
         new THREE.RingGeometry(0.36, 0.45, 32),
-        new THREE.MeshBasicMaterial({ color: 0xff6a55, transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide })
+        new THREE.MeshBasicMaterial({ color: new THREE.Color(0xff6a55).multiplyScalar(1.7), transparent: true, opacity: 0.85, depthWrite: false, side: THREE.DoubleSide })
       );
       ring.rotation.x = -Math.PI / 2;
       ring.position.y = BOARD_Y + 0.006;
@@ -436,7 +440,7 @@ var Scene3D = (function () {
     }
     geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
     var m = new THREE.PointsMaterial({
-      color: color || 0xffd27a, size: 0.075, transparent: true, opacity: 1,
+      color: new THREE.Color(color || 0xffd27a).multiplyScalar(2.3), size: 0.085, transparent: true, opacity: 1,
       blending: THREE.AdditiveBlending, depthWrite: false
     });
     var pts = new THREE.Points(geo, m);
@@ -449,7 +453,7 @@ var Scene3D = (function () {
     var m = new THREE.Mesh(
       new THREE.RingGeometry(0.12, 0.17, 28),
       new THREE.MeshBasicMaterial({
-        color: color || 0xffc46a, transparent: true, opacity: 0.9,
+        color: new THREE.Color(color || 0xffc46a).multiplyScalar(2.4), transparent: true, opacity: 0.9,
         blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
       })
     );
@@ -467,6 +471,76 @@ var Scene3D = (function () {
     flashLight.position.copy(pos);
     flashLight.color.set(color || 0xffcc88);
     flashLight.intensity = intensity || 14;
+  }
+
+  function contactShadow(holder, radius) {
+    if (!_csTex) {
+      var c = document.createElement('canvas'); c.width = c.height = 128;
+      var g = c.getContext('2d');
+      var rg = g.createRadialGradient(64, 64, 3, 64, 64, 64);
+      rg.addColorStop(0, 'rgba(0,0,0,0.75)');
+      rg.addColorStop(0.42, 'rgba(0,0,0,0.46)');
+      rg.addColorStop(0.78, 'rgba(0,0,0,0.12)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = rg; g.fillRect(0, 0, 128, 128);
+      _csTex = new THREE.CanvasTexture(c);
+      _csGeo = new THREE.PlaneGeometry(1, 1);
+      _csMat = new THREE.MeshBasicMaterial({ map: _csTex, transparent: true, depthWrite: false, opacity: 0.62 });
+    }
+    var m = new THREE.Mesh(_csGeo, _csMat);
+    m.rotation.x = -Math.PI / 2;
+    m.position.y = 0.0025;
+    var d = (radius || 0.5) * 2.05;
+    m.scale.set(d, d, 1);
+    m.renderOrder = 0;
+    holder.add(m);
+    return m;
+  }
+
+  function slashFx(pos, yaw, color) {
+    var geo = new THREE.RingGeometry(0.30, 0.62, 22, 1, -0.9, 1.8);
+    var m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      color: new THREE.Color(color || 0xffe2a8).multiplyScalar(2.2),
+      transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending,
+      depthWrite: false, side: THREE.DoubleSide
+    }));
+    m.position.copy(pos);
+    m.rotation.y = (yaw || 0) + Math.PI / 2;
+    m.rotation.z = -0.45;
+    m.renderOrder = 6;
+    scene.add(m);
+    slashes.push({ mesh: m, t: 0, life: 0.22 });
+  }
+
+  function buildMotes() {
+    try {
+      var N = 84, arr = new Float32Array(N * 3);
+      moteVel = [];
+      for (var i = 0; i < N; i++) {
+        var a = Math.random() * Math.PI * 2, r = 1.2 + Math.random() * 6.0;
+        arr[i * 3] = Math.cos(a) * r;
+        arr[i * 3 + 1] = 0.35 + Math.random() * 3.1;
+        arr[i * 3 + 2] = Math.sin(a) * r;
+        moteVel.push({ y: 0.045 + Math.random() * 0.075, ph: Math.random() * 6.28, x0: arr[i * 3], z0: arr[i * 3 + 2] });
+      }
+      var geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+      var c = document.createElement('canvas'); c.width = c.height = 32;
+      var g = c.getContext('2d');
+      var rg = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+      rg.addColorStop(0, 'rgba(255,240,210,1)');
+      rg.addColorStop(0.5, 'rgba(255,230,190,0.45)');
+      rg.addColorStop(1, 'rgba(255,230,190,0)');
+      g.fillStyle = rg; g.fillRect(0, 0, 32, 32);
+      var tex = new THREE.CanvasTexture(c);
+      var mat = new THREE.PointsMaterial({
+        map: tex, color: 0xffe2b8, size: 0.034, transparent: true, opacity: 0.5,
+        blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true
+      });
+      motes = new THREE.Points(geo, mat);
+      motes.frustumCulled = false;
+      scene.add(motes);
+    } catch (e) { motes = null; }
   }
 
   function shake(amp) { shakeAmp = Math.max(shakeAmp, amp); shakeT = 0.35; }
@@ -506,6 +580,34 @@ var Scene3D = (function () {
         rings.splice(j, 1);
       }
     }
+    // vệt chém
+    for (var si = slashes.length - 1; si >= 0; si--) {
+      var sl = slashes[si];
+      sl.t += dt;
+      var sp2 = Math.min(1, sl.t / sl.life);
+      sl.mesh.material.opacity = Math.max(0, 0.95 * (1 - sp2));
+      var ss = 0.72 + sp2 * 0.55;
+      sl.mesh.scale.set(ss, ss, ss);
+      sl.mesh.rotation.z = -0.45 + sp2 * 0.9;
+      if (sl.t >= sl.life) {
+        scene.remove(sl.mesh);
+        sl.mesh.geometry.dispose(); sl.mesh.material.dispose();
+        slashes.splice(si, 1);
+      }
+    }
+    // bụi sáng lơ lửng
+    if (motes) {
+      var mp = motes.geometry.attributes.position;
+      var mm = mp.array, tt = performance.now() * 0.001;
+      for (var mi = 0; mi < moteVel.length; mi++) {
+        mm[mi * 3 + 1] += moteVel[mi].y * dt;
+        if (mm[mi * 3 + 1] > 3.7) { mm[mi * 3 + 1] = 0.3; }
+        mm[mi * 3] = moteVel[mi].x0 + Math.sin(tt * 0.35 + moteVel[mi].ph) * 0.18;
+        mm[mi * 3 + 2] = moteVel[mi].z0 + Math.cos(tt * 0.28 + moteVel[mi].ph) * 0.18;
+      }
+      mp.needsUpdate = true;
+      motes.material.opacity = 0.42 + Math.sin(tt * 0.9) * 0.08;
+    }
     // đèn chớp
     if (flashLight && flashLight.intensity > 0)
       flashLight.intensity = Math.max(0, flashLight.intensity - dt * 90);
@@ -518,7 +620,35 @@ var Scene3D = (function () {
   }
 
   /* ===================== camera ===================== */
+  function cineCapture(x, z) {
+    if (!camera) return;
+    if (!cine.on || !cine.saved) {
+      cine.saved = { theta: camT.theta, phi: camT.phi, radius: camT.radius, tx: camT.tx, ty: camT.ty, tz: camT.tz };
+    }
+    cine.on = true; cine.t = 0; cine.back = false;
+    camT.theta = camT.theta + 0.34;
+    camT.phi = 0.44;
+    camT.radius = Math.max(6.8, Math.min(camT.radius * 0.60, 8.4));
+    camT.tx = x * 0.72; camT.ty = 0.62; camT.tz = z * 0.72;
+  }
+  function cancelCine(restore) {
+    if (!cine.on) return;
+    if (restore && cine.saved) {
+      camT.theta = cine.saved.theta; camT.phi = cine.saved.phi; camT.radius = cine.saved.radius;
+      camT.tx = cine.saved.tx; camT.ty = cine.saved.ty; camT.tz = cine.saved.tz;
+    }
+    cine.on = false; cine.saved = null; cine.back = false;
+  }
   function updateCamera(dt) {
+    if (cine.on) {
+      cine.t += dt;
+      if (!cine.back && cine.t >= 1.18 && cine.saved) {
+        cine.back = true;
+        camT.theta = cine.saved.theta; camT.phi = cine.saved.phi; camT.radius = cine.saved.radius;
+        camT.tx = cine.saved.tx; camT.ty = cine.saved.ty; camT.tz = cine.saved.tz;
+      }
+      if (cine.back && cine.t >= cine.dur) { cine.on = false; cine.saved = null; }
+    }
     var k = 1 - Math.pow(0.0001, dt);   // damping mịn
     cam.theta += (camT.theta - cam.theta) * k;
     cam.phi += (camT.phi - cam.phi) * k;
@@ -626,10 +756,10 @@ var Scene3D = (function () {
     raycaster = new THREE.Raycaster();
 
     // ánh sáng
-    hemi = new THREE.HemisphereLight(0xbfd0e8, 0x35291e, 0.55);
+    hemi = new THREE.HemisphereLight(0xbfd0e8, 0x35291e, 0.42);
     scene.add(hemi);
 
-    keyLight = new THREE.DirectionalLight(0xfff0d8, 2.05);
+    keyLight = new THREE.DirectionalLight(0xfff0d8, 1.95);
     keyLight.position.set(-6.5, 11, 5.5);
     keyLight.castShadow = true;
     var sm = Math.min(window.innerWidth, window.innerHeight) < 720 ? 2048 : 4096;
@@ -642,20 +772,22 @@ var Scene3D = (function () {
     keyLight.shadow.radius = 3;
     scene.add(keyLight); scene.add(keyLight.target);
 
-    fillLight = new THREE.DirectionalLight(0xa9c6ff, 0.5);
+    fillLight = new THREE.DirectionalLight(0xa9c6ff, 0.42);
     fillLight.position.set(7, 5, -6);
     scene.add(fillLight);
 
-    rimLight = new THREE.DirectionalLight(0xffd9a5, 0.85);
+    rimLight = new THREE.DirectionalLight(0xffd9a5, 0.80);
     rimLight.position.set(0, 4, -9);
     scene.add(rimLight);
 
     // đèn spot có gobo: vệt sáng chéo trên sàn quanh bàn (chiều sâu + không khí)
     try {
       var gobo = makeGoboTexture();
+      // Hai nguồn sáng lệch trục, không chồng hình nón thành đốm trắng giữa bàn.
+      // Key light chính vẫn giữ chất kim loại; spot chỉ tạo viền sáng nhẹ hai bên.
       var spots = [
-        { p: [0, 11.5, 0], t: [0, 0, 0], c: 0xfff6ea, i: 3.2, a: 0.95 },
-        { p: [0, 9.0, 0], t: [0, 0, 0], c: 0xe8f0ff, i: 1.6, a: 1.20 }
+        { p: [-4.2, 8.5, 4.8], t: [-1.8, 0, 1.2], c: 0xffedcf, i: 1.05, a: 1.15 },
+        { p: [4.0, 7.5, -4.4], t: [1.8, 0, -1.2], c: 0xdce8ff, i: 0.42, a: 1.28 }
       ];
       spots.forEach(function (sp) {
         var L = new THREE.SpotLight(sp.c, sp.i, 26, sp.a, 0.9, 1.4);
@@ -667,17 +799,32 @@ var Scene3D = (function () {
       });
     } catch (e) { /* spot gobo không hỗ trợ -> bỏ qua */ }
 
-    // environment (PMREM) cho kim loại
+    // environment (PMREM): phòng studio HDRI chuẩn của three (RoomEnvironment)
+    // cho kim loại/gỗ phản chiếu thật; fallback về env canvas nếu lỗi.
     try {
       var pmrem = new THREE.PMREMGenerator(renderer);
-      var envSrc = makeEnvTexture();
-      scene.environment = pmrem.fromEquirectangular(envSrc).texture;
+      if (THREEPP && THREEPP.RoomEnvironment) {
+        var room = new THREEPP.RoomEnvironment(renderer);
+        scene.environment = pmrem.fromScene(room, 0.04).texture;
+        room.dispose();
+      } else {
+        var envSrc = makeEnvTexture();
+        scene.environment = pmrem.fromEquirectangular(envSrc).texture;
+        envSrc.dispose();
+      }
       pmrem.dispose();
-      envSrc.dispose();
-    } catch (e) { /* fallback: không env */ }
+    } catch (e) {
+      try {
+        var pmrem2 = new THREE.PMREMGenerator(renderer);
+        var envSrc2 = makeEnvTexture();
+        scene.environment = pmrem2.fromEquirectangular(envSrc2).texture;
+        pmrem2.dispose(); envSrc2.dispose();
+      } catch (e2) { /* fallback: không env */ }
+    }
 
     buildBoard();
     buildHighlights();
+    buildMotes();
     resize();
     return true;
   }
@@ -717,7 +864,10 @@ var Scene3D = (function () {
     pickSquare: pickSquare, project: project, projectSquare: projectSquare,
     setLastMove: setLastMove, setSelection: setSelection, setHover: setHover,
     setCheck: setCheck, setLegalMoves: setLegalMoves,
-    spark: spark, ringFx: ringFx, flash: flash, shake: shake,
+    spark: spark, ringFx: ringFx, slashFx: slashFx, flash: flash, shake: shake,
+    contactShadow: contactShadow,
+    cineCapture: cineCapture, cancelCine: cancelCine,
+    get cineActive() { return cine.on; },
     flip: flip,
     cam: cam, camT: camT
   };

@@ -13,6 +13,7 @@
   function init() {
     canvas = document.getElementById('scene');
     if (Scene3D.init(canvas) === false) return;
+    initShadowThrottle();
 
     Game.init({
       refresh: function () { UI.refresh(); },
@@ -26,6 +27,7 @@
     /* ---------- input ---------- */
     canvas.addEventListener('pointerdown', function (e) {
       AudioFX.ensure(); AudioFX.resume();
+      Scene3D.cancelCine(true);
       pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
       if (Object.keys(pointers).length === 2) {
         var ps = Object.keys(pointers).map(function (k) { return pointers[k]; });
@@ -89,6 +91,7 @@
 
     canvas.addEventListener('wheel', function (e) {
       e.preventDefault();
+      Scene3D.cancelCine(true);
       Scene3D.camT.radius = clamp(Scene3D.camT.radius * Math.exp(e.deltaY * 0.0011), 5.5, 20);
     }, { passive: false });
 
@@ -127,10 +130,25 @@
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
 
+  /* Shadow map cho cảnh gần như tĩnh: cập nhật mỗi 3 frame thay vì mỗi frame.
+     Giữ mapSize 4096 cho hình khối rõ, chỉ hạ tần suất render shadow. */
+  var _shadowTick = 0;
+  function initShadowThrottle() {
+    var R = Scene3D.renderer;
+    if (!R || !R.shadowMap) return;
+    R.shadowMap.autoUpdate = false;
+    R.shadowMap.needsUpdate = true;
+  }
+
   function loop(now) {
     var dt = Math.min(0.05, (now - last) / 1000);
     last = now;
     Game.tick(dt);
+    var R = Scene3D.renderer;
+    if (R && R.shadowMap) {
+      _shadowTick++;
+      if (_shadowTick % 3 === 0) R.shadowMap.needsUpdate = true;
+    }
     Scene3D.render(dt);
     requestAnimationFrame(loop);
   }

@@ -2,10 +2,14 @@
 import puppeteer from "puppeteer-core";
 import http from "http"; import path from "path"; import { spawn } from "child_process";
 const dir = path.resolve(".");
+const fakeReqs = [];
 const fake = http.createServer((req, res) => {
   let b = ""; req.on("data", c => b += c); req.on("end", () => {
+    try { fakeReqs.push(JSON.parse(b)); } catch (e) {}
     res.writeHead(200, { "Content-Type": "application/json" });
-    res.end(JSON.stringify({ choices: [{ message: { content: "1" } }], usage: { completion_tokens: 3 } }));
+    // Kiểu model suy luận: phân tích dài có nhắc nhiều nước khác, chốt bằng dòng MOVE:
+    const reasoning = "Phân tích: nước e2e4 (e4) trông ổn, Nf3 (g1f3) cũng hay. Nhưng tốt nhất là nước đầu tiên trong danh sách.\nMOVE: 1";
+    res.end(JSON.stringify({ choices: [{ message: { content: reasoning } }], usage: { completion_tokens: 41 } }));
   });
 });
 await new Promise(r => fake.listen(8767, r));
@@ -24,8 +28,9 @@ const check = (n, ok, x) => { results.push(ok); console.log((ok ? "PASS" : "FAIL
 const G = (e, a) => page.evaluate(e, a);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-const l1 = await G(() => ({ btn: !!document.querySelector('#modeSeg button[data-mode="llm"]'), card: !!document.getElementById("llmCard"), key: !!document.getElementById("llmKey"), eye: !!document.getElementById("llmEye"), prov: !!document.getElementById("llmProv"), w: !!document.getElementById("llmW"), b: !!document.getElementById("llmB") }));
+const l1 = await G(() => ({ btn: !!document.querySelector('#modeSeg button[data-mode="llm"]'), card: !!document.getElementById("llmCard"), key: !!document.getElementById("llmKey"), eye: !!document.getElementById("llmEye"), prov: !!document.getElementById("llmProv"), w: !!document.getElementById("llmW"), b: !!document.getElementById("llmB"), speedGone: !document.getElementById("llmSpeed"), delay: window.LLMBattle.delayMs() }));
 check("L1 nút mode llm + panel đầy đủ", l1.btn && l1.card && l1.key && l1.eye && l1.prov && l1.w && l1.b);
+check("L1b bỏ thanh tốc độ giả + delayMs = 0", l1.speedGone && l1.delay === 0, "delay=" + l1.delay + " speedGone=" + l1.speedGone);
 const t0 = await G(() => document.getElementById("llmKey").type);
 await G(() => document.getElementById("llmEye").click());
 const t1 = await G(() => ({ t: document.getElementById("llmKey").type, aria: document.getElementById("llmEye").getAttribute("aria-label") }));
@@ -41,6 +46,11 @@ check("L4 start → running + mode llm", started === true && modeOk === "llm", "
 let hist = 0;
 for (let i = 0; i < 90; i++) { hist = await G(() => window.__game.Game.history.length); if (hist >= 6) break; await sleep(500); }
 check("L5 ≥6 nước từ fake LLM (qua proxy)", hist >= 6, "hist=" + hist);
+const fr = fakeReqs[fakeReqs.length - 1] || {};
+const sysTxt = fr.messages && fr.messages[0] && fr.messages[0].content || "";
+const usrTxt = fr.messages && fr.messages[1] && fr.messages[1].content || "";
+check("L5b model được thả suy nghĩ: max_tokens ≥ 1024, temp thấp, prompt đòi MOVE:", fr.max_tokens >= 1024 && fr.temperature <= 0.3 && /THẮNG/.test(sysTxt) && /MOVE:/.test(usrTxt), "max_tokens=" + fr.max_tokens + " temp=" + fr.temperature);
+check("L5c parser hiểu câu trả lời dài kiểu suy luận + dòng MOVE:", hist >= 6, "reqs=" + fakeReqs.length);
 await G(() => window.LLMBattle.pause());
 await sleep(2500);
 const hist2 = await G(() => window.__game.Game.history.length);

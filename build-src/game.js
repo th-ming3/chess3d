@@ -22,6 +22,7 @@ var Game = (function () {
   var idSeq = 1;
   var anims = [];
   var hitstopT = 0;
+  var slowT = 0;
   var clock = 0;
   var hooks = {
     refresh: function () {}, thinking: function () {}, over: function () {},
@@ -66,6 +67,7 @@ var Game = (function () {
 
     var fig = Warriors.build(type, color);
     holder.add(fig);
+    Scene3D.contactShadow(holder, type === 'p' ? 0.44 : 0.54);
 
     var piece = {
       id: idSeq++, color: color, type: type, sq: sq, alive: true,
@@ -225,7 +227,10 @@ var Game = (function () {
         AudioFX.clash();
         AudioFX.spark();
         var chest = new THREE.Vector3(dp.x, Scene3D.BOARD_Y + 0.45, dp.z);
+        var yawAtk = Math.atan2(dp.x - ap.x, dp.z - ap.z);
+        Scene3D.slashFx(new THREE.Vector3(ex, Scene3D.BOARD_Y + 0.45, ez), yawAtk, 0xffe2a8);
         Scene3D.spark(chest, 0xffd27a);
+        Scene3D.spark(new THREE.Vector3(dp.x, Scene3D.BOARD_Y + 0.5, dp.z), 0xffb066);
         Scene3D.ringFx(chest, 0xffc46a);
         Scene3D.flash(chest, 0xffddaa, 16);
         Scene3D.shake(0.055);
@@ -266,6 +271,27 @@ var Game = (function () {
   function deathAnim(defender, killerPos) {
     var fig = defender.fig;
     var mats = fig.userData.mats || [];
+    /* Material đã được chia sẻ giữa các quân (giảm draw call) -> mỗi quân
+       phải clone riêng khi chết, nếu không cả 2 phe cùng mờ theo. */
+    if (!fig.userData.__ownMats) {
+      var cloneMap = new Map();
+      fig.traverse(function (o) {
+        if (!o.isMesh || !o.material || Array.isArray(o.material)) return;
+        var src = o.material, cl = cloneMap.get(src.uuid);
+        if (!cl) { cl = src.clone(); cloneMap.set(src.uuid, cl); }
+        o.material = cl;
+      });
+      var own = [];
+      fig.traverse(function (o) {
+        if (o.material && !Array.isArray(o.material) && own.indexOf(o.material) < 0) own.push(o.material);
+      });
+      fig.userData.__ownMats = own;
+      fig.userData.mats = own;
+      mats = own;
+    } else {
+      mats = fig.userData.__ownMats;
+      fig.userData.mats = mats;
+    }
     mats.forEach(function (m) { m.transparent = true; m.opacity = 1; });
     // ngã ngược về hướng đánh
     var dp = defender.holder.position;
@@ -444,6 +470,7 @@ var Game = (function () {
   }
 
   function restore(snap) {
+    Scene3D.cancelCine(true); slowT = 0; hitstopT = 0;
     state.b = snap.state.b.slice();
     state.turn = snap.state.turn;
     state.cast = snap.state.cast;
@@ -552,6 +579,9 @@ var Game = (function () {
       AudioFX.castle();
       animP = Promise.all(tasks);
     } else if (defender) {
+      var cp = sqPos(m.t);
+      Scene3D.cineCapture(cp.x, cp.z);
+      slowT = 0.5;
       animP = combat(attacker, defender, m.t);
     } else {
       var tp = sqPos(m.t);
@@ -601,7 +631,12 @@ var Game = (function () {
       for (var i = 0; i < pieces.length; i++)
         if (pieces[i].alive && pieces[i].type === 'k' && pieces[i].color === loser) { king = pieces[i]; break; }
       var killerPos = lastAttacker ? lastAttacker.holder.position : new THREE.Vector3(0, 0, 0);
-      if (king) deathAnim(king, killerPos);
+      if (king) {
+        var kp2 = king.holder.position;
+        Scene3D.cineCapture(kp2.x, kp2.z);
+        slowT = 0.6;
+        deathAnim(king, killerPos);
+      }
       setTimeout(function () { AudioFX.win(); }, 700);
       hooks.over(st);
     } else {
@@ -726,14 +761,17 @@ var Game = (function () {
       aiThinking = true;
       hooks.thinking(true);
       var lgen = ++aiGen;
-      setTimeout(function () {
+      var askLLM = function () {
         if (lgen !== aiGen || over || busy) { aiThinking = false; hooks.thinking(false); return; }
         LLMBattle.pickMove(state, diff, history).then(function (res) {
           if (lgen !== aiGen || over) { aiThinking = false; hooks.thinking(false); return; }
           aiThinking = false; hooks.thinking(false);
           if (res && res.move) applyMove(res.move);
         }, function () { aiThinking = false; hooks.thinking(false); });
-      }, LLMBattle.delayMs());
+      };
+      // KHÔNG chờ giả: model được gọi ngay khi tới lượt; thời gian suy nghĩ tuỳ model/API.
+      var waitLLM = window.LLMBattle.delayMs ? LLMBattle.delayMs() : 0;
+      if (waitLLM > 0) setTimeout(askLLM, waitLLM); else askLLM();
       return;
     }
     var aiColor = mode === 'ai' ? 'b' : 'w';
@@ -789,6 +827,7 @@ var Game = (function () {
 
   /* ==================== ván mới ==================== */
   function newGame(newMode, newDiff) {
+    Scene3D.cancelCine(true); slowT = 0; hitstopT = 0;
     if (newMode) mode = newMode;
     if (newDiff) diff = newDiff;
     aiGen++;
@@ -819,8 +858,9 @@ var Game = (function () {
   /* ==================== tick ==================== */
   function tick(realDt) {
     clock += realDt;
-    var dt = hitstopT > 0 ? realDt * 0.08 : realDt;
-    if (hitstopT > 0) hitstopT -= realDt;
+    var dt = realDt;
+    if (hitstopT > 0) { dt = realDt * 0.08; hitstopT -= realDt; }
+    else if (slowT > 0) { dt = realDt * 0.42; slowT -= realDt; }
 
     // tween engine
     for (var i = anims.length - 1; i >= 0; i--) {
@@ -853,6 +893,7 @@ var Game = (function () {
 
   /* ==================== load FEN (test / tùy biến) ==================== */
   function loadFen(fen) {
+    Scene3D.cancelCine(true); slowT = 0; hitstopT = 0;
     aiGen++;
     runId++;
     aiThinking = false;

@@ -32,7 +32,7 @@ var LLMBattle = (function () {
     custom: { label: 'URL tuỳ chỉnh (OpenAI-compatible)', url: '', models: [] }
   };
 
-  var cfg = { prov: 'openrouter', key: '', url: '', modelW: 'openai/gpt-4o-mini', modelB: 'anthropic/claude-3.5-haiku', speed: 1.5 };
+  var cfg = { prov: 'openrouter', key: '', url: '', modelW: 'openai/gpt-4o-mini', modelB: 'anthropic/claude-3.5-haiku' };
   var running = false, pendingSteps = 0;
   var proxyOK = false;
   var el = {};
@@ -55,37 +55,57 @@ var LLMBattle = (function () {
 
   function mkErr(status, text) {
     var e = new Error('HTTP ' + status + ': ' + String(text || '').slice(0, 140));
+    e.status = status;
     e.fatal = (status === 400 || status === 401 || status === 403 || status === 404);
     return e;
   }
   function parseContent(text) {
     var j = JSON.parse(text);
     var t = '';
-    if (j.choices && j.choices[0] && j.choices[0].message) t = j.choices[0].message.content || '';
+    var msg = j.choices && j.choices[0] && j.choices[0].message;
+    if (msg) {
+      t = msg.content || '';
+      if (typeof t !== 'string') t = JSON.stringify(t);
+      // model suy luận (deepseek-r1, o-series...): nội dung có thể nằm ở reasoning_content
+      if (!t && (msg.reasoning_content || msg.reasoning)) t = msg.reasoning_content || msg.reasoning;
+    }
     else if (typeof j.output_text === 'string') t = j.output_text;
     else if (j.error) throw mkErr(j.error.code || 500, j.error.message || JSON.stringify(j.error));
     var tok = (j.usage && (j.usage.completion_tokens || j.usage.output_tokens)) || 0;
-    return { text: String(t).trim(), tokens: tok };
+    var fin = (j.choices && j.choices[0] && j.choices[0].finish_reason) || '';
+    return { text: String(t).trim(), tokens: tok, finish: fin };
   }
+
+  // Model được suy nghĩ bao lâu cũng được: KHÔNG timeout phía client,
+  // max_tokens rộng để model phân tích sâu rồi chốt nước đi mạnh nhất.
+  var MAX_TOKENS = 4096;
 
   function callLLM(messages, opts) {
     var prov = PROVIDERS[cfg.prov] || PROVIDERS.openrouter;
     var url = cfg.prov === 'custom' ? (cfg.url || '') : prov.url;
     if (!url) return Promise.reject(new Error('Chưa có URL API'));
-    var body = JSON.stringify({
-      model: opts.model, messages: messages, stream: false,
-      temperature: opts.temperature == null ? 0.9 : opts.temperature,
-      max_tokens: opts.maxTokens || 24
-    });
+    var payload = { model: opts.model, messages: messages, stream: false };
+    if (!opts.minimal) {
+      payload.temperature = opts.temperature == null ? 0.25 : opts.temperature;
+      payload.max_tokens = opts.maxTokens || MAX_TOKENS;
+    }
+    var body = JSON.stringify(payload);
     var headers = { 'Authorization': 'Bearer ' + cfg.key };
     if (cfg.prov === 'openrouter') { headers['HTTP-Referer'] = location.origin; headers['X-Title'] = 'Co Vua 3D'; }
+    // o-series / một số model từ chối temperature hoặc max_tokens → gọi lại không kèm tham số đó
+    function needMinimal(text) {
+      return !opts.minimal && /temperature|max_tokens|max_completion_tokens|unsupported/i.test(String(text || ''));
+    }
     return fetch(url, {
       method: 'POST',
       headers: Object.assign({ 'Content-Type': 'application/json' }, headers),
       body: body
     }).then(function (r) {
       return r.text().then(function (text) {
-        if (!r.ok) throw mkErr(r.status, text);
+        if (!r.ok) {
+          if (r.status === 400 && needMinimal(text)) return callLLM(messages, { model: opts.model, minimal: true });
+          throw mkErr(r.status, text);
+        }
         return parseContent(text);
       });
     }, function (netErr) {
@@ -96,7 +116,10 @@ var LLMBattle = (function () {
         body: JSON.stringify({ url: url, headers: headers, body: body })
       }).then(function (r) { return r.json(); }).then(function (j2) {
         if (j2.error) throw new Error('Proxy: ' + j2.error);
-        if (j2.status >= 400) throw mkErr(j2.status, j2.text);
+        if (j2.status >= 400) {
+          if (j2.status === 400 && needMinimal(j2.text)) return callLLM(messages, { model: opts.model, minimal: true });
+          throw mkErr(j2.status, j2.text);
+        }
         return parseContent(j2.text);
       });
     });
@@ -117,13 +140,15 @@ var LLMBattle = (function () {
     return out;
   }
 
-  function matchAnswer(answer, list) {
-    if (!answer) return null;
-    var s = String(answer).trim().replace(/^["'\s]+|["'\s]+$/g, '');
-    s = s.replace(/^\s*(nuoc|move|answer|cau tra loi|chon)\s*[:\-]?\s*/i, '');
+  function matchToken(token, list) {
+    if (!token) return null;
+    var s = String(token).trim().replace(/^["'\s]+|["'\s]+$/g, '');
+    s = s.replace(/^\s*(nuoc|move|final|answer|cau tra loi|chon)\s*[:\-]?\s*/i, '');
+    s = s.replace(/[\*\x60]+/g, '').trim();
+    if (!s) return null;
     var low = s.toLowerCase();
     // 1) UCI: e2e4 / e2-e4 / e2xe4 / e7e8q
-    var clean = low.replace(/[=\-x.,!?\s]/g, '');
+    var clean = low.replace(/[=\-x.,!?;:\s]/g, '');
     var m2 = clean.match(/([a-h][1-8])([a-h][1-8])([qrbn])?/);
     if (m2) {
       var uci = m2[1] + m2[2] + (m2[3] || '');
@@ -135,7 +160,7 @@ var LLMBattle = (function () {
       var c = list[j].san.replace(/[+#]/g, '').toLowerCase();
       if (c === sanTry) return list[j];
     }
-    // 3) số thứ tự trong danh sách: "7" / "7)" / "7."
+    // 3) số thứ tự trong danh sách: "7" / "7)" / "7." / "7: ..."
     var bare = s.match(/^(\d{1,3})\s*[.)]?$/);
     if (bare) {
       var n2 = parseInt(bare[1], 10);
@@ -149,22 +174,64 @@ var LLMBattle = (function () {
     return null;
   }
 
+  function matchAnswer(answer, list) {
+    if (!answer) return null;
+    var raw = String(answer).trim();
+    if (!raw) return null;
+    // 0) ưu tiên dòng chốt MOVE:/FINAL:/ANSWER: (lấy lần cuối cùng)
+    var marks = raw.match(/(?:^|\n)[^\n]{0,24}?(?:MOVE|FINAL(?:\s+MOVE)?|ANSWER|NUOC(?:\s+DI)?)\s*[:：]\s*[^\n]+/gi);
+    if (marks && marks.length) {
+      for (var mi = marks.length - 1; mi >= 0; mi--) {
+        var tail = marks[mi].replace(/^[\s\S]*?[:：]\s*/, '');
+        var hm = matchToken(tail, list);
+        if (hm) return hm;
+      }
+    }
+    // 1) câu trả lời ngắn gọn (kiểu cũ: "7", "Nf3", "e2e4")
+    if (raw.length <= 80) {
+      var hd = matchToken(raw, list);
+      if (hd) return hd;
+    }
+    // 2) dòng cuối
+    var lines = raw.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
+    if (lines.length) {
+      var hl = matchToken(lines[lines.length - 1], list);
+      if (hl) return hl;
+    }
+    // 3) quét từ cuối văn bản: UCI cuối cùng hợp lệ
+    var re = /([a-h][1-8])[=\-x]?([a-h][1-8])(?:=?([qrbn]))?/gi;
+    var found = [], mm;
+    while ((mm = re.exec(raw))) found.push(mm[0]);
+    for (var k = found.length - 1; k >= 0; k--) {
+      var hu = matchToken(found[k], list);
+      if (hu) return hu;
+    }
+    // 4) quét SAN từ cuối văn bản (30 từ cuối)
+    var words = raw.split(/[^A-Za-z0-9+#=\-]+/).filter(Boolean);
+    for (var w = words.length - 1; w >= 0 && w >= words.length - 30; w--) {
+      var hs = matchToken(words[w], list);
+      if (hs) return hs;
+    }
+    return null;
+  }
+
   function buildMessages(state, list, hist, turn, lastBad) {
     var fen = '';
     try { fen = Chess.toFen(state); } catch (e) { fen = '(khong doc duoc FEN)'; }
     var lines = [];
     for (var i = 0; i < list.length; i++) lines.push((i + 1) + '. ' + list[i].san + '  (' + list[i].uci + ')');
     var recent = '';
-    for (var k = Math.max(0, hist.length - 6); k < hist.length; k++) recent += (recent ? ' ' : '') + hist[k].san;
-    var sys = 'Ban la mot ki tuong co vua. Nhiem vu duy nhat: chon MOT nuoc di hop le tu danh sach. ' +
-      'Chi tra ve DUNG MOT chuoi: so thu tu cua nuoc di (vi du 7), hoac ky hieu nuoc di (vi du Nf3 hoac g1f3). ' +
-      'Khong giai thich, khong xuong dong thua.';
-    var usr = 'Nuoc di cua ben ' + (turn === 'w' ? 'TRANG' : 'DEN') + '.\n' +
+    for (var k = Math.max(0, hist.length - 16); k < hist.length; k++) recent += (recent ? ' ' : '') + hist[k].san;
+    var sys = 'Bạn là kiến trúc sư cờ vua mạnh, chơi hết mình để THẮNG. ' +
+      'Mỗi lượt hãy suy nghĩ thật kỹ — không giới hạn độ dài: đánh giá thế trận, mối đe dọa, chiến thuật, tính toán biến chính, so sánh vài ứng viên rồi chọn nước mạnh nhất. ' +
+      'Được phép phân tích dài trước khi trả lời. ' +
+      'BẮT BUỘC kết thúc bằng đúng một dòng cuối dạng: MOVE: <nước đi> (số thứ tự trong danh sách hoặc ký hiệu SAN/UCI hợp lệ).';
+    var usr = 'Nước đi của bên ' + (turn === 'w' ? 'TRẮNG' : 'ĐEN') + '.\n' +
       'FEN: ' + fen + '\n' +
-      (recent ? 'Dien bien gan nhat: ' + recent + '\n' : '') +
-      'Danh sach nuoc hop le:\n' + lines.join('\n') + '\n' +
-      (lastBad ? 'Cau tra loi truoc (' + lastBad + ') KHONG nam trong danh sach. Hay chon lai - chi tra ve so thu tu hoac ky hieu cua MOT nuoc trong danh sach.\n' : '') +
-      'Chon nuoc di (tra loi so thu tu hoac ky hieu):';
+      (recent ? 'Diễn biến gần nhất: ' + recent + '\n' : '') +
+      'Danh sách nước hợp lệ:\n' + lines.join('\n') + '\n' +
+      (lastBad ? 'Câu trả lời trước (' + lastBad + ') KHÔNG dùng được. Hãy chọn lại một nước trong danh sách.\n' : '') +
+      'Hãy phân tích kỹ để giành chiến thắng và chốt bằng dòng cuối: MOVE: <số thứ tự hoặc ký hiệu>';
     return [{ role: 'system', content: sys }, { role: 'user', content: usr }];
   }
 
@@ -194,7 +261,8 @@ var LLMBattle = (function () {
     function attempt(n) {
       if (n >= 3) return fallback(state, depth, 'het 3 luot thu');
       var msgs = buildMessages(state, list, hist, turn, lastBad);
-      return callLLM(msgs, { model: model, temperature: n === 0 ? 0.9 : 0.25, maxTokens: 24 }).then(function (res) {
+      setStatus('', model + ' đang suy nghĩ' + (n ? ' (lần ' + (n + 1) + '/3)' : '') + '…');
+      return callLLM(msgs, { model: model, temperature: n === 0 ? 0.25 : 0.1, maxTokens: MAX_TOKENS }).then(function (res) {
         var hit = matchAnswer(res.text, list);
         if (hit) {
           var ms = Date.now() - t0;
@@ -255,8 +323,6 @@ var LLMBattle = (function () {
     el.key.value = cfg.key;
     el.W.value = cfg.modelW;
     el.B.value = cfg.modelB;
-    el.speed.value = cfg.speed;
-    el.speedVal.textContent = cfg.speed + 's';
     fillModels();
   }
 
@@ -286,14 +352,14 @@ var LLMBattle = (function () {
       '<div class="llm-col"><div class="mini">Model Trắng</div><input id="llmW" class="llm-in" list="llmModelsW" placeholder="tên model" autocomplete="off"><datalist id="llmModelsW"></datalist></div>' +
       '<div class="llm-col"><div class="mini">Model Đen</div><input id="llmB" class="llm-in" list="llmModelsB" placeholder="tên model" autocomplete="off"><datalist id="llmModelsB"></datalist></div>' +
       '</div>' +
-      '<div class="llm-row"><div class="mini">Tốc độ: <span id="llmSpeedVal">1.5s</span>/nước</div><input id="llmSpeed" class="llm-range" type="range" min="0.3" max="6" step="0.1" value="1.5"></div>' +
+
       '<div class="llm-row btnrow">' +
       '<button id="llmStart" class="primary" type="button">Cho đấu</button>' +
       '<button id="llmStep" type="button">1 nước</button>' +
       '<button id="llmReset" type="button">Ván mới</button>' +
       '</div>' +
       '<div id="llmStatus" class="llm-status">Điền Khoá API + 2 model, rồi bấm Cho đấu. (Khoá chỉ lưu trong trình duyệt này.)</div>' +
-      '<div class="llm-note">Mọi nước đi được engine kiểm tra hợp lệ; model trả lời sai sẽ được hỏi lại, nếu fail sẽ chuyển máy dự phòng để ván đấu không bao giờ chết.</div>' +
+      '<div class="llm-note">Model được suy nghĩ thoải mái, không giới hạn thời gian và không có độ trễ chờ giả. Mọi nước đi được engine kiểm tra hợp lệ; trả lời sai sẽ được hỏi lại, nếu lỗi API mới chuyển máy dự phòng.</div>' +
       '</div>';
     var modeCard = seg.closest('.card');
     if (modeCard && modeCard.nextSibling) panel.insertBefore(card, modeCard.nextSibling);
@@ -310,8 +376,6 @@ var LLMBattle = (function () {
     el.B = document.getElementById('llmB');
     el.dlW = document.getElementById('llmModelsW');
     el.dlB = document.getElementById('llmModelsB');
-    el.speed = document.getElementById('llmSpeed');
-    el.speedVal = document.getElementById('llmSpeedVal');
     el.start = document.getElementById('llmStart');
     el.step = document.getElementById('llmStep');
     el.reset = document.getElementById('llmReset');
@@ -346,10 +410,6 @@ var LLMBattle = (function () {
     });
     el.W.addEventListener('change', function () { cfg.modelW = el.W.value.trim(); save(); });
     el.B.addEventListener('change', function () { cfg.modelB = el.B.value.trim(); save(); });
-    el.speed.addEventListener('input', function () {
-      cfg.speed = parseFloat(el.speed.value) || 1.5;
-      el.speedVal.textContent = cfg.speed + 's'; save();
-    });
     el.start.addEventListener('click', function () { if (window.AudioFX) { AudioFX.ui(); AudioFX.resume(); } if (running) pause(); else start(); });
     el.step.addEventListener('click', function () { if (window.AudioFX) AudioFX.ui(); step(); });
     el.reset.addEventListener('click', function () { if (window.AudioFX) AudioFX.ui(); reset(); });
@@ -417,11 +477,12 @@ var LLMBattle = (function () {
     start: start, pause: pause, step: step, reset: reset,
     isRunning: function () { return running; },
     allowNext: function () { if (running) return true; if (pendingSteps > 0) { pendingSteps--; return true; } return false; },
-    delayMs: function () { return Math.round((parseFloat(cfg.speed) || 1.5) * 1000); },
+    delayMs: function () { return 0; },   // không còn độ trễ chờ giả — model gọi ngay
     pickMove: pickMove,
     onGameEnd: function () { running = false; pendingSteps = 0; updButtons(); setStatus('', 'Ván đấu kết thúc — bấm Ván mới để đấu tiếp.'); },
     setCfg: function (patch) { for (var k in patch) cfg[k] = patch[k]; save(); syncInputs(); },
     getCfg: function () { var o = {}; for (var k in cfg) o[k] = (k === 'key' && cfg.key) ? '(da nhap)' : cfg[k]; return o; },
+    maxTokens: function () { return MAX_TOKENS; },
     isProxyOK: function () { return proxyOK; },
     providers: PROVIDERS
   };

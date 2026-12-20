@@ -11,8 +11,8 @@ var PostFX = (function () {
   var renderer = null, sceneRef = null, camRef = null;
   var ok = false;
   var pxRatio = 1;
-  var params = { bloomStrength: 0.35, bloomRadius: 0.72, bloomThreshold: 0.86,
-                 exposure: 1.0, vignette: 0.28, grain: 0.0, sharpen: 0.55 };
+  var params = { bloomStrength: 0.30, bloomRadius: 0.58, bloomThreshold: 0.90,
+                 exposure: 1.04, vignette: 0.28, grain: 0.0, sharpen: 0.55 };
 
   var GradeShader = {
     uniforms: {

@@ -276,12 +276,36 @@ var Warriors = (function () {
     return t;
   }
 
+  /* Cache material TRONG PHẠM VI 1 QUÂN CỜ (reset ở build()).
+     Trước: mỗi chi tiết tạo material mới -> 1289 material / 4806 mesh,
+     không gộp được mesh nào. Dùng chung trong 1 quân -> deathAnim vẫn
+     chỉ ảnh hưởng đúng quân đó. */
+  var _matCache = {};                 // TOÀN CỤC: các quân cùng phe dùng chung material
+  function _matReset() { /* giữ cache: không reset -> 32 quân chia sẻ ~33 material */ }
   function mat(color, metal, rough, extra) {
+    var sig = '';
+    if (color && color.getHex) sig += color.getHex().toString(16); else sig += '' + color;
+    sig += '|' + metal + '|' + rough;
+    if (extra) {
+      for (var k in extra) {
+        var v = extra[k];
+        if (k === 'normalMap' || k === 'roughnessMap' || k === 'bumpMap' || k === 'map' || k === 'emissiveMap')
+          sig += '|' + k + (v && v.uuid ? v.uuid : 'n');
+        else if (k === 'normalScale' && v && v.x !== undefined) sig += '|ns' + v.x;
+        else if (v && v.isColor) sig += '|' + k + v.getHex().toString(16);
+        else if (v && typeof v === 'object') sig += '|' + k + 'o';
+        else sig += '|' + k + v;
+      }
+    }
+    var hit = _matCache[sig];
+    if (hit) return hit;
     var m = new THREE.MeshStandardMaterial({
       color: color, metalness: metal, roughness: rough,
       envMapIntensity: metal > 0.3 ? 1.55 : 0.95
     });
-    if (extra) for (var k in extra) m[k] = extra[k];
+    if (extra) for (var k2 in extra) m[k2] = extra[k2];
+    m.userData.__sig = sig;
+    _matCache[sig] = m;
     return m;
   }
 
@@ -367,16 +391,16 @@ var Warriors = (function () {
 
   /* ---- hình học hữu cơ dùng chung (cache theo key) — segment gấp đôi ---- */
   function capsule(key, r, len, radial) {
-    return G(key, function () { return new THREE.CapsuleGeometry(r, len, 10, radial || 24); });
+    return G(key, function () { return new THREE.CapsuleGeometry(r, len, 4, Math.min(radial || 24, 12)); });
   }
   function sphere(key, r, w, h) {
-    return G(key, function () { return new THREE.SphereGeometry(r, w || 26, h || 20); });
+    return G(key, function () { return new THREE.SphereGeometry(r, Math.min(w || 26, 14), Math.min(h || 20, 10)); });
   }
   function cyl(key, rt, rb, h, seg) {
-    return G(key, function () { return new THREE.CylinderGeometry(rt, rb, h, seg || 32); });
+    return G(key, function () { return new THREE.CylinderGeometry(rt, rb, h, Math.min(seg || 32, 14)); });
   }
   function torus(key, r, t, seg) {
-    return G(key, function () { return new THREE.TorusGeometry(r, t, 14, seg || 40); });
+    return G(key, function () { return new THREE.TorusGeometry(r, t, 14, Math.min(seg || 18, 10)); });
   }
   function cone(key, r, h, seg) {
     return G(key, function () { return new THREE.ConeGeometry(r, h, seg || 24); });
@@ -385,7 +409,7 @@ var Warriors = (function () {
     return G(key, function () {
       var v = [];
       for (var i = 0; i < pts.length; i++) v.push(new THREE.Vector2(pts[i][0], pts[i][1]));
-      return new THREE.LatheGeometry(v, seg || 40);
+      return new THREE.LatheGeometry(v, Math.min(seg || 40, 20));
     });
   }
   function extrude(key, pts, depth, bevel) {
@@ -503,7 +527,8 @@ var Warriors = (function () {
     // vòng sáng dưới chân — nhận diện phe từ mọi góc & khoảng cách
     var g3 = G('teamRing' + r, function () { return new THREE.RingGeometry(r * 1.02, r * 1.26, 48); });
     var tr = new THREE.Mesh(g3, new THREE.MeshBasicMaterial({
-      color: P.glow, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false
+      color: new THREE.Color(P.glow).multiplyScalar(2.15), transparent: true, opacity: 0.5,
+      side: THREE.DoubleSide, depthWrite: false, blending: THREE.AdditiveBlending
     }));
     tr.rotation.x = -Math.PI / 2;
     tr.position.y = 0.005;
@@ -1038,7 +1063,7 @@ var Warriors = (function () {
     addNS(staffG, sphere('bOrb', 0.042, 22, 16), orbM, 0, 0.245, 0);
     addNS(staffG, sphere('bOrbShell', 0.049, 20, 14), mat(0xcfe4ff, 0, 0.06, { transparent: true, opacity: 0.22, depthWrite: false, roughness: 0.05, metalness: 0.1 }), 0, 0.245, 0);
     var glow = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: glowTexture(), color: P.glow, transparent: true, opacity: 0.75,
+      map: glowTexture(), color: new THREE.Color(P.glow).multiplyScalar(2.1), transparent: true, opacity: 0.85,
       blending: THREE.AdditiveBlending, depthWrite: false
     }));
     glow.scale.set(0.24, 0.24, 1); glow.position.set(0, 0.245, 0);
@@ -1581,13 +1606,165 @@ var Warriors = (function () {
   }
 
   // trả về Group chiến binh — figure gốc tại y=0 (đáy đế)
-  function build(type, team) {
+  
+  /* =====================================================================
+     GỘP MESH THEO MATERIAL — giảm draw call
+     Mỗi quân cờ có hàng trăm chi tiết nhỏ (đinh tán, khuy, mũi giáp) là mesh
+     riêng -> ~150 draw call/quân x 32 quân = 4800 draw call => giật.
+     Gộp các mesh con TRỰC TIẾP cùng container + cùng material + cùng
+     castShadow thành 1 mesh. Pivot (parts.lLeg, parts.torso…) giữ nguyên
+     nên hoạt hình đi/đánh/chết không đổi. userData.parts không bị chạm.
+     ===================================================================== */
+  function _bakeMerge(list) {
+    var pos = [], nor = [], uv = [], idx = [], base = 0;
+    var mat3 = new THREE.Matrix3(), v3 = new THREE.Vector3();
+    for (var k = 0; k < list.length; k++) {
+      var child = list[k], g = child.geometry;
+      if (!g || !g.attributes || !g.attributes.position) continue;
+      child.updateMatrix();
+      var M = child.matrix;
+      mat3.getNormalMatrix(M);
+      var p = g.attributes.position, n = g.attributes.normal, u = g.attributes.uv;
+      for (var i = 0; i < p.count; i++) {
+        v3.fromBufferAttribute(p, i).applyMatrix4(M);
+        pos.push(v3.x, v3.y, v3.z);
+        if (n) { v3.fromBufferAttribute(n, i).applyMatrix3(mat3).normalize(); nor.push(v3.x, v3.y, v3.z); }
+        else nor.push(0, 1, 0);
+        if (u) uv.push(u.getX(i), u.getY(i));
+        else uv.push(0, 0);
+      }
+      if (g.index) {
+        var ix = g.index;
+        for (var j = 0; j < ix.count; j++) idx.push(base + ix.getX(j));
+      } else {
+        for (var j2 = 0; j2 < p.count; j2++) idx.push(base + j2);
+      }
+      base += p.count;
+    }
+    if (!pos.length) return null;
+    var out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    out.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    out.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    out.setIndex(idx);
+    out.computeBoundingSphere();
+    return out;
+  }
+
+  // gộp toàn bộ mesh trong 1 vùng pivot thành 1 mesh/material
+  var _MERGE_GEOS = ['SphereGeometry', 'CylinderGeometry', 'TorusGeometry', 'LatheGeometry', 'CapsuleGeometry', 'BufferGeometry'];
+
+  function _flattenRegion(root, inv, stopSet) {
+    var byMat = {}, order = [], meshes = [];
+    (function walk(o) {
+      for (var i = 0; i < o.children.length; i++) {
+        var c = o.children[i];
+        // KHÔNG đi vào 1 pivot khác: nó phải giữ mesh riêng để xoay độc lập
+        if (stopSet && stopSet.indexOf(c) >= 0) continue;
+        /* Chỉ gộp primitive hữu cơ (nhiều tam giác, nhiều bản trùng nhau).
+           Box/Cone/Plane giữ NGUYÊN vì: rẻ, ít bản, và hình học đặc trưng
+           (merlon Xe, mitra Tượng, thánh giá Vua) phải còn nhận dạng được. */
+        var _mergeable = !!(
+          c.isMesh && !c.isInstancedMesh && !c.isPoints && !c.isSprite &&
+          !Array.isArray(c.material) && c.material && c.material.uuid &&
+          c.geometry && c.geometry.attributes && c.geometry.attributes.position &&
+          _MERGE_GEOS.indexOf(c.geometry.type) >= 0
+        );
+        if (_mergeable) {
+          meshes.push(c);
+          var key = c.material.uuid + '|' + (c.castShadow ? 1 : 0);
+          if (!byMat[key]) { byMat[key] = { mat: c.material, cast: c.castShadow, list: [] }; order.push(key); }
+          byMat[key].list.push(c);
+        } else if (c.isGroup || (c.isMesh && c.children.length)) {
+          walk(c);
+        }
+      }
+    })(root);
+
+    if (!meshes.length) return 0;
+
+    // gộp theo material; nếu 1 material chỉ có 1 mesh thì vẫn giữ (không tốn gì)
+    var removed = 0;
+    for (var k = 0; k < order.length; k++) {
+      var b = byMat[order[k]];
+      if (b.list.length < 1) continue;
+
+      var pos = [], nor = [], uv = [], idx = [], base = 0;
+      var n3 = new THREE.Matrix3(), v3 = new THREE.Vector3();
+      for (var j = 0; j < b.list.length; j++) {
+        var ch = b.list[j];
+        ch.updateWorldMatrix(true, false);
+        var M = new THREE.Matrix4().multiplyMatrices(inv, ch.matrixWorld);
+        n3.getNormalMatrix(M);
+        var g = ch.geometry, p = g.attributes.position, nn = g.attributes.normal, uu = g.attributes.uv;
+        for (var i = 0; i < p.count; i++) {
+          v3.fromBufferAttribute(p, i).applyMatrix4(M); pos.push(v3.x, v3.y, v3.z);
+          if (nn) { v3.fromBufferAttribute(nn, i).applyMatrix3(n3).normalize(); nor.push(v3.x, v3.y, v3.z); }
+          else nor.push(0, 1, 0);
+          if (uu) uv.push(uu.getX(i), uu.getY(i)); else uv.push(0, 0);
+        }
+        if (g.index) { var ix = g.index; for (var q = 0; q < ix.count; q++) idx.push(base + ix.getX(q)); }
+        else { for (var q2 = 0; q2 < p.count; q2++) idx.push(base + q2); }
+        base += p.count;
+      }
+      if (!pos.length) continue;
+      var ng = new THREE.BufferGeometry();
+      ng.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      ng.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+      ng.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      ng.setIndex(idx);
+      ng.computeBoundingSphere();
+      var mm = new THREE.Mesh(ng, b.mat);
+      mm.castShadow = b.cast;
+      mm.receiveShadow = false;
+      // gỡ mesh gốc khỏi cây
+      for (var r = 0; r < b.list.length; r++) {
+        var o2 = b.list[r];
+        if (o2.parent) o2.parent.remove(o2);
+        removed++;
+      }
+      root.add(mm);
+    }
+    return removed;
+  }
+
+  /* Gộp theo VÙNG PIVOT: mỗi vùng (torso/head/lLeg/rLeg/lArm/rArm/cape/style)
+     được làm phẳng thành ~1 mesh/material. Không gộp xuyên vùng vì các vùng
+     quay độc lập khi hoạt hình. Node trong userData.parts giữ nguyên. */
+  function mergeByParts(fig, parts) {
+    fig.updateWorldMatrix(true, true);
+    // danh sách mọi pivot (parts.* là Object3D) để làm ranh giới gộp
+    var partNodes = [];
+    for (var k in parts) {
+      var pn = parts[k];
+      if (pn && pn.isObject3D) partNodes.push(pn);
+    }
+    var saved = 0;
+    for (var i = 0; i < partNodes.length; i++) {
+      var node = partNodes[i];
+      if (!node.parent) continue;
+      node.updateWorldMatrix(true, true);
+      var inv = new THREE.Matrix4().copy(node.matrixWorld).invert();
+      // stopSet: các pivot khác nằm BÊN TRONG node này (vd head nằm trong torso)
+      var stop = [];
+      for (var j = 0; j < partNodes.length; j++) {
+        if (partNodes[j] !== node && partNodes[i].getObjectById && node.getObjectById(partNodes[j].id)) stop.push(partNodes[j]);
+      }
+      saved += _flattenRegion(node, inv, stop);
+    }
+    return saved;
+  }
+
+function build(type, team) {
+    _matReset();                        // material dùng chung trong 1 quân -> gộp được mesh
     var spec = SPECS[type] || SPECS.p;
     var P = palette(team);
     var fig = new THREE.Group();
     var parts = {};
     spec.fn(fig, P, parts);
     contactShadow(fig, 0.30);
+    // gộp mesh theo vùng pivot -> giảm mạnh draw call (chống giật)
+    mergeByParts(fig, parts);
     // thu thập material để khi chết có thể làm mờ dần
     var mats = [];
     fig.traverse(function (o) {
