@@ -10,16 +10,19 @@ var PostFX = (function () {
   var composer = null, bloom = null, smaa = null, out = null, grade = null;
   var renderer = null, sceneRef = null, camRef = null;
   var ok = false;
+  var pxRatio = 1;
   var params = { bloomStrength: 0.35, bloomRadius: 0.72, bloomThreshold: 0.86,
-                 exposure: 1.0, vignette: 0.30, grain: 0.022 };
+                 exposure: 1.0, vignette: 0.28, grain: 0.0, sharpen: 0.55 };
 
   var GradeShader = {
     uniforms: {
       tDiffuse: { value: null },
       uVignette: { value: 0.30 },
-      uGrain: { value: 0.035 },
+      uGrain: { value: 0.0 },
       uTime: { value: 0.0 },
-      uSat: { value: 1.06 }
+      uSat: { value: 1.06 },
+      uTexel: { value: new THREE.Vector2(1 / 1400, 1 / 900) },
+      uSharp: { value: 0.55 }
     },
     vertexShader: [
       'varying vec2 vUv;',
@@ -28,18 +31,25 @@ var PostFX = (function () {
     fragmentShader: [
       'uniform sampler2D tDiffuse; uniform float uVignette; uniform float uGrain;',
       'uniform float uTime; uniform float uSat;',
+      'uniform vec2 uTexel; uniform float uSharp;',
       'varying vec2 vUv;',
       'float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7)))*43758.5453); }',
       'void main(){',
       '  vec4 c = texture2D(tDiffuse, vUv);',
       '  c.rgb = vec3( (c.r > 0.0 && c.r < 64.0) ? c.r : 0.0, (c.g > 0.0 && c.g < 64.0) ? c.g : 0.0, (c.b > 0.0 && c.b < 64.0) ? c.b : 0.0 );',
+      '  vec3 ctr = c.rgb;',
+      '  vec3 nb = (',
+      '    texture2D(tDiffuse, vUv + vec2( uTexel.x, 0.0)).rgb +',
+      '    texture2D(tDiffuse, vUv + vec2(-uTexel.x, 0.0)).rgb +',
+      '    texture2D(tDiffuse, vUv + vec2(0.0, uTexel.y)).rgb +',
+      '    texture2D(tDiffuse, vUv + vec2(0.0,-uTexel.y)).rgb ) * 0.25;',
+      '  c.rgb = clamp(ctr + (ctr - nb) * uSharp, 0.0, 1e4);',
       '  vec2 d = vUv - 0.5;',
       '  float vig = smoothstep(1.05, 0.22, length(d) * 1.38);',
       '  c.rgb *= mix(1.0, vig, uVignette);',
       '  float l = dot(c.rgb, vec3(0.2126,0.7152,0.0722));',
       '  c.rgb = mix(vec3(l), c.rgb, uSat);',
-      '  float g = hash(vUv * vec2(1600.0,900.0) + uTime) - 0.5;',
-      '  c.rgb += g * uGrain;',
+      // KHÔNG dither: mọi nhiễu thêm vào trước OutputPass đều bị ACES khuếch đại thành vệt
       '  gl_FragColor = c;',
       '}'
     ].join('\n')
@@ -52,7 +62,8 @@ var PostFX = (function () {
       composer = new P.EffectComposer(renderer, new THREE.WebGLRenderTarget(2, 2, {
         type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter
       }));
-      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+      pxRatio = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+      composer.setPixelRatio(pxRatio);
 
       var rp = new P.RenderPass(null, null);
       composer.addPass(rp);
@@ -90,6 +101,7 @@ var PostFX = (function () {
       ok = true;
       renderer.toneMapping = THREE.ACESFilmicToneMapping;
       renderer.toneMappingExposure = params.exposure;
+      if (grade) grade.uniforms.uSharp.value = params.sharpen;
     } catch (e) {
       ok = false;
       try { composer = null; } catch (e3) {}
@@ -97,11 +109,20 @@ var PostFX = (function () {
     return ok;
   }
 
+  function enableDpr(r) {
+    pxRatio = Math.max(1, Math.min(r || 1, 2));
+    if (composer) composer.setPixelRatio(pxRatio);
+    if (grade) {
+      var w = window.innerWidth, h = window.innerHeight;
+      grade.uniforms.uTexel.value.set(1 / Math.max(1, Math.round(w * pxRatio)), 1 / Math.max(1, Math.round(h * pxRatio)));
+    }
+  }
+
   function setSize(w, h) {
     if (!composer) return;
-    composer.setSize(w, h);
-    if (bloom) bloom.setSize(w, h);
-    if (smaa) smaa.setSize(w, h);
+    composer.setSize(w, h);   // đã tự nhân pixelRatio + gọi setSize cho từng pass
+    var iw = Math.max(1, Math.round(w * pxRatio)), ih = Math.max(1, Math.round(h * pxRatio));
+    if (grade) grade.uniforms.uTexel.value.set(1 / iw, 1 / ih);
   }
 
   function render(sc, cam) {
@@ -115,7 +136,8 @@ var PostFX = (function () {
     composer.render();
   }
 
-  return { enable: enable, setSize: setSize, render: render, params: params,
+  return { enable: enable, setSize: setSize, enableDpr: enableDpr, render: render, params: params,
+           get pixelRatio() { return pxRatio; }, get grade() { return grade; },
            get composer() { return composer; }, get bloom() { return bloom; }, get passes() { return composer ? composer.passes : []; },
            get ready() { return ok; } };
 })();

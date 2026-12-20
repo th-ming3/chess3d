@@ -175,19 +175,13 @@ var Scene3D = (function () {
   function makeGoboTexture() {
     var c = document.createElement('canvas'); c.width = 256; c.height = 256;
     var g = c.getContext('2d');
+    // quầng tròn mềm, tuyệt đối không vệt chéo: pool sáng đồng tâm
     g.fillStyle = '#000'; g.fillRect(0, 0, 256, 256);
-    for (var i = 0; i < 5; i++) {
-      var x = 20 + i * 50;
-      var lg2 = g.createLinearGradient(x, 0, x + 26, 256);
-      lg2.addColorStop(0, 'rgba(255,250,235,0.15)');
-      lg2.addColorStop(0.5, 'rgba(255,250,235,0.85)');
-      lg2.addColorStop(1, 'rgba(255,250,235,0.15)');
-      g.fillStyle = lg2;
-      g.save(); g.translate(x, 0); g.rotate(-0.12); g.fillRect(0, -30, 24, 320); g.restore();
-    }
-    var rg = g.createRadialGradient(128, 128, 40, 128, 128, 128);
-    rg.addColorStop(0, 'rgba(0,0,0,0)');
-    rg.addColorStop(1, 'rgba(0,0,0,0.85)');
+    var rg = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+    rg.addColorStop(0.00, 'rgba(255,252,244,1)');
+    rg.addColorStop(0.45, 'rgba(255,252,244,0.72)');
+    rg.addColorStop(0.78, 'rgba(255,252,244,0.22)');
+    rg.addColorStop(1.00, 'rgba(255,252,244,0)');
     g.fillStyle = rg; g.fillRect(0, 0, 256, 256);
     var t = new THREE.CanvasTexture(c);
     t.colorSpace = THREE.SRGBColorSpace;
@@ -615,7 +609,8 @@ var Scene3D = (function () {
       var el = document.getElementById('fatal3d');
       if (el) el.remove();
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    var _dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(_dpr);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -659,14 +654,15 @@ var Scene3D = (function () {
     try {
       var gobo = makeGoboTexture();
       var spots = [
-        { p: [-7.5, 9.5, 2.5], t: [-1.6, 0, 1.2], c: 0xfff2dc, i: 9, a: 0.62 },
-        { p: [8.0, 9.0, -1.5], t: [1.8, 0, -1.0], c: 0xdfeaff, i: 6.5, a: 0.58 }
+        { p: [0, 11.5, 0], t: [0, 0, 0], c: 0xfff6ea, i: 3.2, a: 0.95 },
+        { p: [0, 9.0, 0], t: [0, 0, 0], c: 0xe8f0ff, i: 1.6, a: 1.20 }
       ];
       spots.forEach(function (sp) {
-        var L = new THREE.SpotLight(sp.c, sp.i, 34, sp.a, 0.78, 2.0);
+        var L = new THREE.SpotLight(sp.c, sp.i, 26, sp.a, 0.9, 1.4);
         L.position.set(sp.p[0], sp.p[1], sp.p[2]);
         L.target.position.set(sp.t[0], sp.t[1], sp.t[2]);
         L.map = gobo;
+        L.map.needsUpdate = true;
         scene.add(L); scene.add(L.target);
       });
     } catch (e) { /* spot gobo không hỗ trợ -> bỏ qua */ }
@@ -689,10 +685,11 @@ var Scene3D = (function () {
   function resize() {
     if (!renderer) return;
     var w = window.innerWidth, h = window.innerHeight;
+    renderer.setPixelRatio(Math.max(1, Math.min(window.devicePixelRatio || 1, 2)));
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
-    try { PostFX.setSize(w, h); } catch (e) {}
+    try { PostFX.enableDpr(renderer.getPixelRatio()); PostFX.setSize(w, h); } catch (e) {}
   }
 
   function render(dt) {
