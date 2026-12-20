@@ -1,0 +1,428 @@
+/* =====================================================================
+   llm-battle.js — ĐẤU MODEL: 2 model ngôn ngữ thật (OpenAI-compatible)
+   chiến nhau qua API. Khoá API + model điền trong panel; mọi nước đi đều
+   được engine cục bộ kiểm tra (sai → hỏi lại tối đa 3 lần → máy dự phòng).
+===================================================================== */
+var LLMBattle = (function () {
+  'use strict';
+
+  var LS_KEY = 'chess3d.llm.v1';
+
+  var PROVIDERS = {
+    openrouter: {
+      label: 'OpenRouter — nhiều nhà cung cấp',
+      url: 'https://openrouter.ai/api/v1/chat/completions',
+      models: ['openai/gpt-4o-mini', 'openai/gpt-4.1-mini', 'anthropic/claude-3.5-haiku', 'google/gemini-2.0-flash', 'deepseek/deepseek-chat-v3-0324', 'qwen/qwen-2.5-72b-instruct']
+    },
+    nvidia: {
+      label: 'NVIDIA NIM — key free tại build.nvidia.com',
+      url: 'https://integrate.api.nvidia.com/v1/chat/completions',
+      models: ['nvidia/llama-3.1-nemotron-70b-instruct', 'google/gemma-2-27b-it', 'microsoft/phi-4', 'deepseek-ai/deepseek-r1', 'nvidia/nemotron-nano-9b-v2']
+    },
+    openai: {
+      label: 'OpenAI',
+      url: 'https://api.openai.com/v1/chat/completions',
+      models: ['gpt-4o-mini', 'gpt-4.1-mini', 'o4-mini']
+    },
+    gemini: {
+      label: 'Google Gemini — OpenAI-compatible',
+      url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+      models: ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-1.5-flash']
+    },
+    custom: { label: 'URL tuỳ chỉnh (OpenAI-compatible)', url: '', models: [] }
+  };
+
+  var cfg = { prov: 'openrouter', key: '', url: '', modelW: 'openai/gpt-4o-mini', modelB: 'anthropic/claude-3.5-haiku', speed: 1.5 };
+  var running = false, pendingSteps = 0;
+  var proxyOK = false;
+  var el = {};
+
+  function load() {
+    try {
+      var s = JSON.parse(localStorage.getItem(LS_KEY) || '{}');
+      for (var k in cfg) if (s[k] !== undefined) cfg[k] = s[k];
+    } catch (e) { }
+  }
+  function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(cfg)); } catch (e) { } }
+  function defaultModel() { var p = PROVIDERS[cfg.prov]; return (p && p.models && p.models[0]) || 'gpt-4o-mini'; }
+
+  function detectProxy() {
+    if (location.protocol === 'file:') { proxyOK = false; return; }
+    fetch('__llmping', { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
+      proxyOK = (t === 'pong');
+    }).catch(function () { proxyOK = false; });
+  }
+
+  function mkErr(status, text) {
+    var e = new Error('HTTP ' + status + ': ' + String(text || '').slice(0, 140));
+    e.fatal = (status === 400 || status === 401 || status === 403 || status === 404);
+    return e;
+  }
+  function parseContent(text) {
+    var j = JSON.parse(text);
+    var t = '';
+    if (j.choices && j.choices[0] && j.choices[0].message) t = j.choices[0].message.content || '';
+    else if (typeof j.output_text === 'string') t = j.output_text;
+    else if (j.error) throw mkErr(j.error.code || 500, j.error.message || JSON.stringify(j.error));
+    var tok = (j.usage && (j.usage.completion_tokens || j.usage.output_tokens)) || 0;
+    return { text: String(t).trim(), tokens: tok };
+  }
+
+  function callLLM(messages, opts) {
+    var prov = PROVIDERS[cfg.prov] || PROVIDERS.openrouter;
+    var url = cfg.prov === 'custom' ? (cfg.url || '') : prov.url;
+    if (!url) return Promise.reject(new Error('Chưa có URL API'));
+    var body = JSON.stringify({
+      model: opts.model, messages: messages, stream: false,
+      temperature: opts.temperature == null ? 0.9 : opts.temperature,
+      max_tokens: opts.maxTokens || 24
+    });
+    var headers = { 'Authorization': 'Bearer ' + cfg.key };
+    if (cfg.prov === 'openrouter') { headers['HTTP-Referer'] = location.origin; headers['X-Title'] = 'Co Vua 3D'; }
+    return fetch(url, {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, headers),
+      body: body
+    }).then(function (r) {
+      return r.text().then(function (text) {
+        if (!r.ok) throw mkErr(r.status, text);
+        return parseContent(text);
+      });
+    }, function (netErr) {
+      // lỗi mạng/CORS → thử proxy cùng origin (server.js)
+      if (!proxyOK) return Promise.reject(netErr instanceof TypeError ? new Error('Không gọi được API (mạng/CORS)') : netErr);
+      return fetch('__llm', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: url, headers: headers, body: body })
+      }).then(function (r) { return r.json(); }).then(function (j2) {
+        if (j2.error) throw new Error('Proxy: ' + j2.error);
+        if (j2.status >= 400) throw mkErr(j2.status, j2.text);
+        return parseContent(j2.text);
+      });
+    });
+  }
+
+  /* ---------------- luật + đối đáp ---------------- */
+  function buildLegalList(state) {
+    var legal = Chess.genLegal(state);
+    var out = [];
+    for (var i = 0; i < legal.length; i++) {
+      var m = legal[i];
+      out.push({
+        m: m,
+        uci: Chess.sqName(m.f) + Chess.sqName(m.t) + (m.promo || ''),
+        san: Chess.san(state, m, legal)
+      });
+    }
+    return out;
+  }
+
+  function matchAnswer(answer, list) {
+    if (!answer) return null;
+    var s = String(answer).trim().replace(/^["'\s]+|["'\s]+$/g, '');
+    s = s.replace(/^\s*(nuoc|move|answer|cau tra loi|chon)\s*[:\-]?\s*/i, '');
+    var low = s.toLowerCase();
+    // 1) UCI: e2e4 / e2-e4 / e2xe4 / e7e8q
+    var clean = low.replace(/[=\-x.,!?\s]/g, '');
+    var m2 = clean.match(/([a-h][1-8])([a-h][1-8])([qrbn])?/);
+    if (m2) {
+      var uci = m2[1] + m2[2] + (m2[3] || '');
+      for (var i = 0; i < list.length; i++) if (list[i].uci.toLowerCase() === uci) return list[i];
+    }
+    // 2) SAN: Nf3 / exd5 / O-O / e8=Q
+    var sanTry = low.replace(/[+#]/g, '').replace(/\s/g, '');
+    for (var j = 0; j < list.length; j++) {
+      var c = list[j].san.replace(/[+#]/g, '').toLowerCase();
+      if (c === sanTry) return list[j];
+    }
+    // 3) số thứ tự trong danh sách: "7" / "7)" / "7."
+    var bare = s.match(/^(\d{1,3})\s*[.)]?$/);
+    if (bare) {
+      var n2 = parseInt(bare[1], 10);
+      if (n2 >= 1 && n2 <= list.length) return list[n2 - 1];
+    }
+    var lead = s.match(/^(\d{1,3})\s*[.)\]:-]\s+\S/);
+    if (lead) {
+      var n1 = parseInt(lead[1], 10);
+      if (n1 >= 1 && n1 <= list.length) return list[n1 - 1];
+    }
+    return null;
+  }
+
+  function buildMessages(state, list, hist, turn, lastBad) {
+    var fen = '';
+    try { fen = Chess.toFen(state); } catch (e) { fen = '(khong doc duoc FEN)'; }
+    var lines = [];
+    for (var i = 0; i < list.length; i++) lines.push((i + 1) + '. ' + list[i].san + '  (' + list[i].uci + ')');
+    var recent = '';
+    for (var k = Math.max(0, hist.length - 6); k < hist.length; k++) recent += (recent ? ' ' : '') + hist[k].san;
+    var sys = 'Ban la mot ki tuong co vua. Nhiem vu duy nhat: chon MOT nuoc di hop le tu danh sach. ' +
+      'Chi tra ve DUNG MOT chuoi: so thu tu cua nuoc di (vi du 7), hoac ky hieu nuoc di (vi du Nf3 hoac g1f3). ' +
+      'Khong giai thich, khong xuong dong thua.';
+    var usr = 'Nuoc di cua ben ' + (turn === 'w' ? 'TRANG' : 'DEN') + '.\n' +
+      'FEN: ' + fen + '\n' +
+      (recent ? 'Dien bien gan nhat: ' + recent + '\n' : '') +
+      'Danh sach nuoc hop le:\n' + lines.join('\n') + '\n' +
+      (lastBad ? 'Cau tra loi truoc (' + lastBad + ') KHONG nam trong danh sach. Hay chon lai - chi tra ve so thu tu hoac ky hieu cua MOT nuoc trong danh sach.\n' : '') +
+      'Chon nuoc di (tra loi so thu tu hoac ky hieu):';
+    return [{ role: 'system', content: sys }, { role: 'user', content: usr }];
+  }
+
+  function fallback(state, depth, why) {
+    try {
+      var legal = Chess.genLegal(state);
+      var mv = Chess.searchBest(state, { depth: depth, timeMs: 2500 });
+      if (!mv) { var lg = Chess.genLegal(state); mv = (lg && lg[0]) || null; }
+      if (!mv) return Promise.resolve(null);
+      var sanTxt = Chess.san(state, mv, legal);
+      setStatus('err', 'Máy dự phòng đi ' + sanTxt + ' (' + why + ')');
+      return Promise.resolve({ move: mv, san: sanTxt, model: '(may du phong)' });
+    } catch (e) { return Promise.resolve(null); }
+  }
+
+  function pickMove(state, diff, hist) {
+    hist = hist || [];
+    var turn = state.turn;
+    var model = (turn === 'w' ? cfg.modelW : cfg.modelB) || defaultModel();
+    var list;
+    try { list = buildLegalList(state); } catch (e) { return Promise.resolve(null); }
+    if (!list.length) return Promise.resolve(null);
+    var depth = diff === 'de' ? 2 : diff === 'kho' ? 4 : 3;
+    var t0 = Date.now();
+    var lastBad = null;
+
+    function attempt(n) {
+      if (n >= 3) return fallback(state, depth, 'het 3 luot thu');
+      var msgs = buildMessages(state, list, hist, turn, lastBad);
+      return callLLM(msgs, { model: model, temperature: n === 0 ? 0.9 : 0.25, maxTokens: 24 }).then(function (res) {
+        var hit = matchAnswer(res.text, list);
+        if (hit) {
+          var ms = Date.now() - t0;
+          setStatus('ok', (turn === 'w' ? '' : '') + model + ': ' + hit.san + ' · ' + ms + 'ms' +
+            (res.tokens ? ' · ' + res.tokens + ' tok' : '') + (n ? ' · thu lai x' + n : ''));
+          return { move: hit.m, san: hit.san, model: model };
+        }
+        lastBad = String(res.text).slice(0, 40);
+        setStatus('', model + ' trả lời ngoài danh sách, hỏi lại (' + (n + 1) + '/3)…');
+        return attempt(n + 1);
+      }, function (err) {
+        if (err && err.fatal) {
+          setStatus('err', model + ': ' + err.message + ' → máy dự phòng.');
+          return fallback(state, depth, 'loi API');
+        }
+        if (n >= 2) {
+          setStatus('err', 'Không gọi được ' + model + ' (' + String((err && err.message) || err).slice(0, 90) + ') → máy dự phòng.');
+          return fallback(state, depth, 'loi mang');
+        }
+        setStatus('', 'Lỗi kết nối — thử lại (' + (n + 1) + '/3)…');
+        return attempt(n + 1);
+      });
+    }
+    return attempt(0);
+  }
+
+  /* ---------------- panel ---------------- */
+  function setStatus(kind, html) {
+    if (!el.status) return;
+    el.status.className = 'llm-status' + (kind ? ' ' + kind : '');
+    el.status.textContent = html;
+  }
+
+  function fillModels() {
+    var p = PROVIDERS[cfg.prov] || PROVIDERS.openrouter;
+    var opts = (p.models || []).map(function (m) { return '<option value="' + m + '"></option>'; }).join('');
+    if (el.dlW) el.dlW.innerHTML = opts;
+    if (el.dlB) el.dlB.innerHTML = opts;
+    if (el.urlRow) el.urlRow.classList.toggle('hidden', cfg.prov !== 'custom');
+  }
+
+  function updButtons() {
+    if (!el.start) return;
+    el.start.textContent = running ? 'Dừng' : 'Cho đấu';
+  }
+
+  function validCfg() {
+    if (!cfg.key) { setStatus('err', 'Cần điền Khoá API ở ô trên rồi mới cho đấu.'); if (el.key) setTimeout(function () { el.key.focus(); }, 50); return false; }
+    if (!el.W.value.trim() || !el.B.value.trim()) { setStatus('err', 'Cần điền tên model cho cả Trắng và Đen.'); return false; }
+    if (cfg.prov === 'custom' && !/^https?:\/\//.test(cfg.url)) { setStatus('err', 'URL tuỳ chỉnh không hợp lệ.'); return false; }
+    return true;
+  }
+
+  function syncInputs() {
+    if (!el.prov) return;
+    el.prov.value = cfg.prov;
+    el.url.value = cfg.url;
+    el.key.value = cfg.key;
+    el.W.value = cfg.modelW;
+    el.B.value = cfg.modelB;
+    el.speed.value = cfg.speed;
+    el.speedVal.textContent = cfg.speed + 's';
+    fillModels();
+  }
+
+  function renderPanel() {
+    if (document.getElementById('llmCard')) return;
+    var panel = document.getElementById('panel');
+    var seg = document.getElementById('modeSeg');
+    if (!panel || !seg) return;
+    var mb = document.createElement('button');
+    mb.setAttribute('data-mode', 'llm');
+    mb.textContent = 'Model đấu nhau';
+    seg.appendChild(mb);
+
+    var card = document.createElement('section');
+    card.className = 'card llm-card';
+    card.id = 'llmCard';
+    card.innerHTML =
+      '<div class="llm-head" id="llmHead"><span class="label">Đấu model — hai AI thực</span><span id="llmChev">▾</span></div>' +
+      '<div class="llm-body" id="llmBody">' +
+      '<div class="llm-row"><select id="llmProv" class="llm-in"></select></div>' +
+      '<div class="llm-row hidden" id="llmUrlRow"><input id="llmUrl" class="llm-in" type="text" placeholder="https://.../chat/completions" autocomplete="off"></div>' +
+      '<div class="llm-row keyrow">' +
+      '<input id="llmKey" class="llm-in" type="password" placeholder="Khoá API" autocomplete="off" spellcheck="false">' +
+      '<button id="llmEye" class="llm-eye" type="button" aria-label="Hiện khoá API">Hiện</button>' +
+      '</div>' +
+      '<div class="llm-row2">' +
+      '<div class="llm-col"><div class="mini">Model Trắng</div><input id="llmW" class="llm-in" list="llmModelsW" placeholder="tên model" autocomplete="off"><datalist id="llmModelsW"></datalist></div>' +
+      '<div class="llm-col"><div class="mini">Model Đen</div><input id="llmB" class="llm-in" list="llmModelsB" placeholder="tên model" autocomplete="off"><datalist id="llmModelsB"></datalist></div>' +
+      '</div>' +
+      '<div class="llm-row"><div class="mini">Tốc độ: <span id="llmSpeedVal">1.5s</span>/nước</div><input id="llmSpeed" class="llm-range" type="range" min="0.3" max="6" step="0.1" value="1.5"></div>' +
+      '<div class="llm-row btnrow">' +
+      '<button id="llmStart" class="primary" type="button">Cho đấu</button>' +
+      '<button id="llmStep" type="button">1 nước</button>' +
+      '<button id="llmReset" type="button">Ván mới</button>' +
+      '</div>' +
+      '<div id="llmStatus" class="llm-status">Điền Khoá API + 2 model, rồi bấm Cho đấu. (Khoá chỉ lưu trong trình duyệt này.)</div>' +
+      '<div class="llm-note">Mọi nước đi được engine kiểm tra hợp lệ; model trả lời sai sẽ được hỏi lại, nếu fail sẽ chuyển máy dự phòng để ván đấu không bao giờ chết.</div>' +
+      '</div>';
+    var modeCard = seg.closest('.card');
+    if (modeCard && modeCard.nextSibling) panel.insertBefore(card, modeCard.nextSibling);
+    else panel.appendChild(card);
+    el.head = document.getElementById('llmHead');
+    el.chev = document.getElementById('llmChev');
+    el.body = document.getElementById('llmBody');
+    el.prov = document.getElementById('llmProv');
+    el.url = document.getElementById('llmUrl');
+    el.urlRow = document.getElementById('llmUrlRow');
+    el.key = document.getElementById('llmKey');
+    el.eye = document.getElementById('llmEye');
+    el.W = document.getElementById('llmW');
+    el.B = document.getElementById('llmB');
+    el.dlW = document.getElementById('llmModelsW');
+    el.dlB = document.getElementById('llmModelsB');
+    el.speed = document.getElementById('llmSpeed');
+    el.speedVal = document.getElementById('llmSpeedVal');
+    el.start = document.getElementById('llmStart');
+    el.step = document.getElementById('llmStep');
+    el.reset = document.getElementById('llmReset');
+    el.status = document.getElementById('llmStatus');
+    var ph = '';
+    for (var k in PROVIDERS) ph += '<option value="' + k + '">' + PROVIDERS[k].label + '</option>';
+    el.prov.innerHTML = ph;
+    load();
+    syncInputs();
+    detectProxy();
+    mb.addEventListener('click', function () {
+      el.body.classList.remove('hidden');
+      el.chev.textContent = '▾';
+      setTimeout(function () {
+        card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        if (!cfg.key && el.key) el.key.focus();
+      }, 80);
+    });
+    el.head.addEventListener('click', function () {
+      var hid = el.body.classList.toggle('hidden');
+      el.chev.textContent = hid ? '▸' : '▾';
+    });
+    el.prov.addEventListener('change', function () { cfg.prov = el.prov.value; save(); fillModels(); });
+    el.url.addEventListener('change', function () { cfg.url = el.url.value.trim(); save(); });
+    el.key.addEventListener('change', function () { cfg.key = el.key.value.trim(); save(); });
+    el.key.addEventListener('input', function () { cfg.key = el.key.value.trim(); });
+    el.eye.addEventListener('click', function () {
+      var show = el.key.type === 'password';
+      el.key.type = show ? 'text' : 'password';
+      el.eye.setAttribute('aria-label', show ? 'Ẩn khoá API' : 'Hiện khoá API');
+      el.eye.textContent = show ? 'Ẩn' : 'Hiện';
+    });
+    el.W.addEventListener('change', function () { cfg.modelW = el.W.value.trim(); save(); });
+    el.B.addEventListener('change', function () { cfg.modelB = el.B.value.trim(); save(); });
+    el.speed.addEventListener('input', function () {
+      cfg.speed = parseFloat(el.speed.value) || 1.5;
+      el.speedVal.textContent = cfg.speed + 's'; save();
+    });
+    el.start.addEventListener('click', function () { if (window.AudioFX) { AudioFX.ui(); AudioFX.resume(); } if (running) pause(); else start(); });
+    el.step.addEventListener('click', function () { if (window.AudioFX) AudioFX.ui(); step(); });
+    el.reset.addEventListener('click', function () { if (window.AudioFX) AudioFX.ui(); reset(); });
+    updButtons();
+  }
+
+  function G() { return window.Game; }
+
+  function gotoLLMMode() {
+    var g = G();
+    if (!g) return;
+    if (g.mode === 'llm') return;
+    var btn = document.querySelector('#modeSeg button[data-mode="llm"]');
+    if (btn) btn.click();
+    else { g.setMode('llm'); g.newGame('llm', null); }
+  }
+
+  function start() {
+    if (!validCfg()) return;
+    cfg.modelW = el.W.value.trim(); cfg.modelB = el.B.value.trim(); save();
+    running = true; pendingSteps = 0;
+    gotoLLMMode();
+    var g = G();
+    if (g && g.over) g.newGame();
+    if (g && !g.over && g.forceAI) g.forceAI();
+    updButtons();
+    setStatus('ok', 'Bắt đầu đấu: ' + cfg.modelW + '  vs  ' + cfg.modelB + (proxyOK ? '' : '  (gọi trực tiếp)'));
+  }
+  function pause() {
+    running = false; pendingSteps = 0;
+    var g = G(); if (g && g.cancelAI) g.cancelAI();
+    updButtons(); setStatus('', 'Đã dừng.');
+  }
+  function step() {
+    if (!validCfg()) return;
+    cfg.modelW = el.W.value.trim(); cfg.modelB = el.B.value.trim(); save();
+    running = false; pendingSteps = 1;
+    var g = G();
+    if (!g) return;
+    if (g.mode !== 'llm') gotoLLMMode();
+    else if (g.over) g.newGame();
+    else if (g.forceAI) g.forceAI();
+    updButtons();
+    setStatus('', 'Đi 1 nước rồi dừng…');
+  }
+  function reset() {
+    running = false; pendingSteps = 0;
+    var g = G(); if (!g) return;
+    if (g.cancelAI) g.cancelAI();
+    if (g.mode !== 'llm') gotoLLMMode();
+    else g.newGame();
+    updButtons(); setStatus('', 'Ván mới — bấm Cho đấu để tiếp tục.');
+  }
+
+  function bootLLM() {
+    if (document.getElementById('llmCard')) return;                 // đã render rồi
+    if (!document.getElementById('panel') || !document.getElementById('modeSeg')) {
+      setTimeout(bootLLM, 60); return;                              // panel chưa có → chờ rồi thử lại
+    }
+    renderPanel();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bootLLM);
+  else bootLLM();
+  return {
+    start: start, pause: pause, step: step, reset: reset,
+    isRunning: function () { return running; },
+    allowNext: function () { if (running) return true; if (pendingSteps > 0) { pendingSteps--; return true; } return false; },
+    delayMs: function () { return Math.round((parseFloat(cfg.speed) || 1.5) * 1000); },
+    pickMove: pickMove,
+    onGameEnd: function () { running = false; pendingSteps = 0; updButtons(); setStatus('', 'Ván đấu kết thúc — bấm Ván mới để đấu tiếp.'); },
+    setCfg: function (patch) { for (var k in patch) cfg[k] = patch[k]; save(); syncInputs(); },
+    getCfg: function () { var o = {}; for (var k in cfg) o[k] = (k === 'key' && cfg.key) ? '(da nhap)' : cfg[k]; return o; },
+    isProxyOK: function () { return proxyOK; },
+    providers: PROVIDERS
+  };
+})();
