@@ -12,27 +12,42 @@ var LLMBattle = (function () {
     openrouter: {
       label: 'OpenRouter — nhiều nhà cung cấp',
       url: 'https://openrouter.ai/api/v1/chat/completions',
-      models: ['openai/gpt-4o-mini', 'openai/gpt-4.1-mini', 'anthropic/claude-3.5-haiku', 'google/gemini-2.0-flash', 'deepseek/deepseek-chat-v3-0324', 'qwen/qwen-2.5-72b-instruct']
+      models: ['openai/gpt-4o-mini', 'openai/gpt-4.1-mini', 'openai/gpt-4.1', 'anthropic/claude-3.5-haiku', 'anthropic/claude-sonnet-4', 'google/gemini-2.0-flash', 'google/gemini-2.5-flash', 'deepseek/deepseek-chat-v3-0324', 'deepseek/deepseek-r1', 'qwen/qwen-2.5-72b-instruct', 'qwen/qwen3-235b-a22b', 'x-ai/grok-3-mini', 'moonshotai/kimi-k2']
     },
     nvidia: {
       label: 'NVIDIA NIM — key free tại build.nvidia.com',
       url: 'https://integrate.api.nvidia.com/v1/chat/completions',
-      models: ['nvidia/llama-3.1-nemotron-70b-instruct', 'google/gemma-2-27b-it', 'microsoft/phi-4', 'deepseek-ai/deepseek-r1', 'nvidia/nemotron-nano-9b-v2']
+      models: ['nvidia/llama-3.1-nemotron-70b-instruct', 'google/gemma-2-27b-it', 'microsoft/phi-4', 'deepseek-ai/deepseek-r1', 'deepseek-ai/deepseek-v3.1', 'qwen/qwen3-235b-a22b', 'openai/gpt-oss-120b', 'moonshotai/kimi-k2-instruct', 'nvidia/nemotron-nano-9b-v2']
     },
     openai: {
       label: 'OpenAI',
       url: 'https://api.openai.com/v1/chat/completions',
-      models: ['gpt-4o-mini', 'gpt-4.1-mini', 'o4-mini']
+      models: ['gpt-4o-mini', 'gpt-4.1', 'gpt-4.1-mini', 'o4-mini']
     },
     gemini: {
       label: 'Google Gemini — OpenAI-compatible',
       url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-      models: ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-1.5-flash']
+      models: ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash']
+    },
+    deepseek: {
+      label: 'DeepSeek — API chính thức',
+      url: 'https://api.deepseek.com/v1/chat/completions',
+      models: ['deepseek-chat', 'deepseek-reasoner']
+    },
+    groq: {
+      label: 'Groq — key free tại console.groq.com',
+      url: 'https://api.groq.com/openai/v1/chat/completions',
+      models: ['llama-3.3-70b-versatile', 'deepseek-r1-distill-llama-70b', 'qwen-qwq-32b', 'llama-3.1-8b-instant']
+    },
+    xai: {
+      label: 'xAI Grok',
+      url: 'https://api.x.ai/v1/chat/completions',
+      models: ['grok-3-mini', 'grok-3', 'grok-4']
     },
     custom: { label: 'URL tuỳ chỉnh (OpenAI-compatible)', url: '', models: [] }
   };
 
-  var cfg = { prov: 'openrouter', key: '', url: '', modelW: 'openai/gpt-4o-mini', modelB: 'anthropic/claude-3.5-haiku' };
+  var cfg = { prov: 'openrouter', key: '', url: '', modelW: 'openai/gpt-4o-mini', modelB: 'anthropic/claude-3.5-haiku', hint: true };
   var running = false, pendingSteps = 0;
   var proxyOK = false;
   var el = {};
@@ -134,7 +149,8 @@ var LLMBattle = (function () {
       out.push({
         m: m,
         uci: Chess.sqName(m.f) + Chess.sqName(m.t) + (m.promo || ''),
-        san: Chess.san(state, m, legal)
+        san: Chess.san(state, m, legal),
+        cap: m.flag === Chess.F_CAP || m.flag === Chess.F_EP
       });
     }
     return out;
@@ -215,21 +231,47 @@ var LLMBattle = (function () {
     return null;
   }
 
-  function buildMessages(state, list, hist, turn, lastBad) {
+  function materialOf(state) {
+    var val = { P: 1, N: 3, B: 3.2, R: 5, Q: 9, K: 0 };
+    var w = 0, b = 0;
+    for (var i = 0; i < 64; i++) {
+      var c = state.b[i]; if (!c) continue;
+      var v = val[c.toUpperCase()] || 0;
+      if (c === c.toUpperCase()) w += v; else b += v;
+    }
+    return { w: w, b: b, diff: Math.round((w - b) * 10) / 10 };
+  }
+
+  function buildMessages(state, list, hist, turn, lastBad, hintMove) {
     var fen = '';
     try { fen = Chess.toFen(state); } catch (e) { fen = '(khong doc duoc FEN)'; }
     var lines = [];
-    for (var i = 0; i < list.length; i++) lines.push((i + 1) + '. ' + list[i].san + '  (' + list[i].uci + ')');
+    for (var i = 0; i < list.length; i++) {
+      var it = list[i];
+      var tags = '';
+      if (it.cap) tags += ' [ĂN QUÂN]';
+      if (it.san.slice(-1) === '+') tags += ' [CHIẾU]';
+      if (it.san.slice(-1) === '#') tags += ' [CHIẾU HẾT]';
+      lines.push((i + 1) + '. ' + it.san + '  (' + it.uci + ')' + tags);
+    }
     var recent = '';
     for (var k = Math.max(0, hist.length - 16); k < hist.length; k++) recent += (recent ? ' ' : '') + hist[k].san;
+    var mat = null, inChk = false;
+    try { mat = materialOf(state); } catch (e) { mat = null; }
+    try { inChk = Chess.inCheck(state, state.turn); } catch (e) { inChk = false; }
+    var sideName = turn === 'w' ? 'TRẮNG' : 'ĐEN';
     var sys = 'Bạn là kiến trúc sư cờ vua mạnh, chơi hết mình để THẮNG. ' +
       'Mỗi lượt hãy suy nghĩ thật kỹ — không giới hạn độ dài: đánh giá thế trận, mối đe dọa, chiến thuật, tính toán biến chính, so sánh vài ứng viên rồi chọn nước mạnh nhất. ' +
+      'Nguyên tắc ưu tiên: (1) nếu đang bị chiếu phải thoát chiếu; (2) ăn quân miễn phí / chiến thuật thắng quân; (3) chiếu, chiếu hết, tạo mối đe dọa; (4) bảo vệ vua mình; (5) phát triển quân, kiểm soát trung tâm, đưa quân tấn công vua đối phương. ' +
       'Được phép phân tích dài trước khi trả lời. ' +
       'BẮT BUỘC kết thúc bằng đúng một dòng cuối dạng: MOVE: <nước đi> (số thứ tự trong danh sách hoặc ký hiệu SAN/UCI hợp lệ).';
-    var usr = 'Nước đi của bên ' + (turn === 'w' ? 'TRẮNG' : 'ĐEN') + '.\n' +
+    var usr = 'Nước đi của bên ' + sideName + '.\n' +
       'FEN: ' + fen + '\n' +
       (recent ? 'Diễn biến gần nhất: ' + recent + '\n' : '') +
-      'Danh sách nước hợp lệ:\n' + lines.join('\n') + '\n' +
+      (mat ? 'Chất lượng quân (thô): Trắng ' + mat.w + ' - Đen ' + mat.b + ' (lệch ' + (mat.diff > 0 ? '+' : '') + mat.diff + ' nghiêng Trắng)\n' : '') +
+      (inChk ? 'CẢNH BÁO: bên ' + sideName + ' ĐANG BỊ CHIẾU — bắt buộc chọn nước hợp lệ thoát chiếu.\n' : '') +
+      (hintMove ? 'Trợ lý engine phân tích nhanh gợi ý nước mạnh nhất: ' + hintMove.san + ' (' + hintMove.uci + '). Bạn có thể chọn nước này hoặc nước khác mạnh hơn nếu bạn thấy.\n' : '') +
+      'Danh sách nước hợp lệ (có chú thích ăn quân/chiếu):\n' + lines.join('\n') + '\n' +
       (lastBad ? 'Câu trả lời trước (' + lastBad + ') KHÔNG dùng được. Hãy chọn lại một nước trong danh sách.\n' : '') +
       'Hãy phân tích kỹ để giành chiến thắng và chốt bằng dòng cuối: MOVE: <số thứ tự hoặc ký hiệu>';
     return [{ role: 'system', content: sys }, { role: 'user', content: usr }];
@@ -250,6 +292,7 @@ var LLMBattle = (function () {
   function pickMove(state, diff, hist) {
     hist = hist || [];
     var turn = state.turn;
+    var sideName = turn === 'w' ? 'TRẮNG' : 'ĐEN';
     var model = (turn === 'w' ? cfg.modelW : cfg.modelB) || defaultModel();
     var list;
     try { list = buildLegalList(state); } catch (e) { return Promise.resolve(null); }
@@ -258,35 +301,64 @@ var LLMBattle = (function () {
     var t0 = Date.now();
     var lastBad = null;
 
-    function attempt(n) {
-      if (n >= 3) return fallback(state, depth, 'het 3 luot thu');
-      var msgs = buildMessages(state, list, hist, turn, lastBad);
-      setStatus('', model + ' đang suy nghĩ' + (n ? ' (lần ' + (n + 1) + '/3)' : '') + '…');
+    // Trợ lý engine: gợi ý nhanh nước mạnh nhất (350ms) để model cân nhắc — model vẫn tự quyết.
+    var hintMove = null;
+    if (cfg.hint !== false) {
+      try {
+        var hm = Chess.searchBest(state, { depth: 2, timeMs: 350 });
+        if (hm) {
+          for (var li = 0; li < list.length; li++) {
+            var lm = list[li].m;
+            if (lm.f === hm.f && lm.t === hm.t && (lm.promo || '') === (hm.promo || '')) { hintMove = list[li]; break; }
+          }
+        }
+      } catch (e) { hintMove = null; }
+    }
+
+    function runAttempt(n, cont, msgs, totTok) {
+      if (n >= 3) { stopThink(); return fallback(state, depth, 'hết 3 lượt thử'); }
+      if (cont === 0) msgs = buildMessages(state, list, hist, turn, lastBad, hintMove);
+      var label = model + ' (' + sideName + ')' + (n ? ' · lần ' + (n + 1) + '/3' : '') + (cont ? ' · suy nghĩ tiếp ' + cont + '/2' : '');
+      startThink(label);
       return callLLM(msgs, { model: model, temperature: n === 0 ? 0.25 : 0.1, maxTokens: MAX_TOKENS }).then(function (res) {
+        var tok = totTok + (res.tokens || 0);
+        // Hết token giữa chừng → cho model nói tiếp thay vì bỏ (suy nghĩ lâu hơn, chốt được nước đi)
+        if (res.finish === 'length' && cont < 2) {
+          var partial = (res.text && res.text.length) ? res.text.slice(-4000) : '(đang phân tích...)';
+          var contMsgs = msgs.concat([
+            { role: 'assistant', content: partial },
+            { role: 'user', content: 'Bạn đã chạm giới hạn độ dài. Hãy tiếp tục phân tích nếu còn dở và CHỐT NGAY bằng dòng cuối: MOVE: <nước đi trong danh sách>.' }
+          ]);
+          return runAttempt(n, cont + 1, contMsgs, tok);
+        }
         var hit = matchAnswer(res.text, list);
         if (hit) {
-          var ms = Date.now() - t0;
-          setStatus('ok', (turn === 'w' ? '' : '') + model + ': ' + hit.san + ' · ' + ms + 'ms' +
-            (res.tokens ? ' · ' + res.tokens + ' tok' : '') + (n ? ' · thu lai x' + n : ''));
+          stopThink();
+          showAnalysis(model + ' · ' + sideName + ' · ' + hit.san, res.text);
+          var secs = ((Date.now() - t0) / 1000).toFixed(1);
+          setStatus('ok', model + ' (' + sideName + '): ' + hit.san + ' · ' + secs + 's' +
+            (tok ? ' · ' + tok + ' tok' : '') + (n ? ' · thử lại x' + n : '') + (cont ? ' · nối x' + cont : ''));
           return { move: hit.m, san: hit.san, model: model };
         }
-        lastBad = String(res.text).slice(0, 40);
+        lastBad = String(res.text).slice(0, 60);
         setStatus('', model + ' trả lời ngoài danh sách, hỏi lại (' + (n + 1) + '/3)…');
-        return attempt(n + 1);
+        return runAttempt(n + 1, 0, null, 0);
       }, function (err) {
         if (err && err.fatal) {
+          stopThink();
           setStatus('err', model + ': ' + err.message + ' → máy dự phòng.');
           return fallback(state, depth, 'loi API');
         }
         if (n >= 2) {
+          stopThink();
           setStatus('err', 'Không gọi được ' + model + ' (' + String((err && err.message) || err).slice(0, 90) + ') → máy dự phòng.');
           return fallback(state, depth, 'loi mang');
         }
         setStatus('', 'Lỗi kết nối — thử lại (' + (n + 1) + '/3)…');
-        return attempt(n + 1);
+        return runAttempt(n + 1, 0, null, 0);
       });
     }
-    return attempt(0);
+    return runAttempt(0, 0, null, 0);
   }
 
   /* ---------------- panel ---------------- */
@@ -294,6 +366,27 @@ var LLMBattle = (function () {
     if (!el.status) return;
     el.status.className = 'llm-status' + (kind ? ' ' + kind : '');
     el.status.textContent = html;
+  }
+
+  // Đồng hồ đếm thời gian model đang suy nghĩ (cập nhật mỗi giây)
+  var thinkTimer = null, thinkT0 = 0, thinkLabel = '';
+  function startThink(label) {
+    stopThink();
+    thinkLabel = label; thinkT0 = Date.now();
+    setStatus('', label + ' đang suy nghĩ…');
+    thinkTimer = setInterval(function () {
+      setStatus('', thinkLabel + ' đang suy nghĩ ' + Math.round((Date.now() - thinkT0) / 1000) + 's…');
+    }, 1000);
+  }
+  function stopThink() {
+    if (thinkTimer) { clearInterval(thinkTimer); thinkTimer = null; }
+  }
+  function showAnalysis(model, text) {
+    if (!el.analysis) return;
+    var s = String(text || '').trim();
+    if (!s) return;
+    if (s.length > 4000) s = s.slice(-4000);
+    el.analysis.textContent = '[' + model + ']\n' + s;
   }
 
   function fillModels() {
@@ -323,6 +416,7 @@ var LLMBattle = (function () {
     el.key.value = cfg.key;
     el.W.value = cfg.modelW;
     el.B.value = cfg.modelB;
+    if (el.hint) el.hint.checked = cfg.hint !== false;
     fillModels();
   }
 
@@ -353,13 +447,15 @@ var LLMBattle = (function () {
       '<div class="llm-col"><div class="mini">Model Đen</div><input id="llmB" class="llm-in" list="llmModelsB" placeholder="tên model" autocomplete="off"><datalist id="llmModelsB"></datalist></div>' +
       '</div>' +
 
+      '<div class="llm-row" style="display:flex;align-items:center;gap:8px"><input id="llmHint" type="checkbox" checked><label for="llmHint" class="mini" style="cursor:pointer">Trợ lý engine: gợi ý nước mạnh nhất cho model (chơi mạnh hơn)</label></div>' +
       '<div class="llm-row btnrow">' +
       '<button id="llmStart" class="primary" type="button">Cho đấu</button>' +
       '<button id="llmStep" type="button">1 nước</button>' +
       '<button id="llmReset" type="button">Ván mới</button>' +
       '</div>' +
       '<div id="llmStatus" class="llm-status">Điền Khoá API + 2 model, rồi bấm Cho đấu. (Khoá chỉ lưu trong trình duyệt này.)</div>' +
-      '<div class="llm-note">Model được suy nghĩ thoải mái, không giới hạn thời gian và không có độ trễ chờ giả. Mọi nước đi được engine kiểm tra hợp lệ; trả lời sai sẽ được hỏi lại, nếu lỗi API mới chuyển máy dự phòng.</div>' +
+      '<details class="llm-think" id="llmThinkBox" style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;opacity:.85">Phân tích gần nhất của model</summary><pre id="llmAnalysis" style="white-space:pre-wrap;max-height:180px;overflow:auto;font-size:11px;opacity:.85;margin:6px 0 0"></pre></details>' +
+      '<div class="llm-note">Model được suy nghĩ thoải mái, không giới hạn thời gian và không có độ trễ chờ giả (tự nối tiếp nếu hết token). Mọi nước đi được engine kiểm tra hợp lệ; trả lời sai sẽ được hỏi lại, nếu lỗi API mới chuyển máy dự phòng.</div>' +
       '</div>';
     var modeCard = seg.closest('.card');
     if (modeCard && modeCard.nextSibling) panel.insertBefore(card, modeCard.nextSibling);
@@ -380,6 +476,8 @@ var LLMBattle = (function () {
     el.step = document.getElementById('llmStep');
     el.reset = document.getElementById('llmReset');
     el.status = document.getElementById('llmStatus');
+    el.hint = document.getElementById('llmHint');
+    el.analysis = document.getElementById('llmAnalysis');
     var ph = '';
     for (var k in PROVIDERS) ph += '<option value="' + k + '">' + PROVIDERS[k].label + '</option>';
     el.prov.innerHTML = ph;
@@ -410,6 +508,7 @@ var LLMBattle = (function () {
     });
     el.W.addEventListener('change', function () { cfg.modelW = el.W.value.trim(); save(); });
     el.B.addEventListener('change', function () { cfg.modelB = el.B.value.trim(); save(); });
+    el.hint.addEventListener('change', function () { cfg.hint = el.hint.checked; save(); });
     el.start.addEventListener('click', function () { if (window.AudioFX) { AudioFX.ui(); AudioFX.resume(); } if (running) pause(); else start(); });
     el.step.addEventListener('click', function () { if (window.AudioFX) AudioFX.ui(); step(); });
     el.reset.addEventListener('click', function () { if (window.AudioFX) AudioFX.ui(); reset(); });
@@ -439,7 +538,7 @@ var LLMBattle = (function () {
     setStatus('ok', 'Bắt đầu đấu: ' + cfg.modelW + '  vs  ' + cfg.modelB + (proxyOK ? '' : '  (gọi trực tiếp)'));
   }
   function pause() {
-    running = false; pendingSteps = 0;
+    running = false; pendingSteps = 0; stopThink();
     var g = G(); if (g && g.cancelAI) g.cancelAI();
     updButtons(); setStatus('', 'Đã dừng.');
   }
@@ -456,7 +555,7 @@ var LLMBattle = (function () {
     setStatus('', 'Đi 1 nước rồi dừng…');
   }
   function reset() {
-    running = false; pendingSteps = 0;
+    running = false; pendingSteps = 0; stopThink();
     var g = G(); if (!g) return;
     if (g.cancelAI) g.cancelAI();
     if (g.mode !== 'llm') gotoLLMMode();
@@ -479,7 +578,7 @@ var LLMBattle = (function () {
     allowNext: function () { if (running) return true; if (pendingSteps > 0) { pendingSteps--; return true; } return false; },
     delayMs: function () { return 0; },   // không còn độ trễ chờ giả — model gọi ngay
     pickMove: pickMove,
-    onGameEnd: function () { running = false; pendingSteps = 0; updButtons(); setStatus('', 'Ván đấu kết thúc — bấm Ván mới để đấu tiếp.'); },
+    onGameEnd: function () { running = false; pendingSteps = 0; stopThink(); updButtons(); setStatus('', 'Ván đấu kết thúc — bấm Ván mới để đấu tiếp.'); },
     setCfg: function (patch) { for (var k in patch) cfg[k] = patch[k]; save(); syncInputs(); },
     getCfg: function () { var o = {}; for (var k in cfg) o[k] = (k === 'key' && cfg.key) ? '(da nhap)' : cfg[k]; return o; },
     maxTokens: function () { return MAX_TOKENS; },

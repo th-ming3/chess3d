@@ -5,8 +5,17 @@ const dir = path.resolve(".");
 const fakeReqs = [];
 const fake = http.createServer((req, res) => {
   let b = ""; req.on("data", c => b += c); req.on("end", () => {
-    try { fakeReqs.push(JSON.parse(b)); } catch (e) {}
+    let body = null; try { body = JSON.parse(b); fakeReqs.push(body); } catch (e) {}
     res.writeHead(200, { "Content-Type": "application/json" });
+    // model giả lập cho test nối tiếp khi finish_reason = length
+    if (body && body.model === "fake-cont" && body.messages.length <= 2) {
+      res.end(JSON.stringify({ choices: [{ message: { content: "", reasoning_content: "Đang tính các biến..." }, finish_reason: "length" }], usage: { completion_tokens: 4000 } }));
+      return;
+    }
+    if (body && body.model === "fake-cont") {
+      res.end(JSON.stringify({ choices: [{ message: { content: "Phân tích tiếp...\nMOVE: 1" }, finish_reason: "stop" }], usage: { completion_tokens: 55 } }));
+      return;
+    }
     // Kiểu model suy luận: phân tích dài có nhắc nhiều nước khác, chốt bằng dòng MOVE:
     const reasoning = "Phân tích: nước e2e4 (e4) trông ổn, Nf3 (g1f3) cũng hay. Nhưng tốt nhất là nước đầu tiên trong danh sách.\nMOVE: 1";
     res.end(JSON.stringify({ choices: [{ message: { content: reasoning } }], usage: { completion_tokens: 41 } }));
@@ -50,6 +59,7 @@ const fr = fakeReqs[fakeReqs.length - 1] || {};
 const sysTxt = fr.messages && fr.messages[0] && fr.messages[0].content || "";
 const usrTxt = fr.messages && fr.messages[1] && fr.messages[1].content || "";
 check("L5b model được thả suy nghĩ: max_tokens ≥ 1024, temp thấp, prompt đòi MOVE:", fr.max_tokens >= 1024 && fr.temperature <= 0.3 && /THẮNG/.test(sysTxt) && /MOVE:/.test(usrTxt), "max_tokens=" + fr.max_tokens + " temp=" + fr.temperature);
+check("L5d prompt có vật chất + gợi ý trợ lý engine", /Chất lượng quân/.test(usrTxt) && /Trợ lý engine/.test(usrTxt), "");
 check("L5c parser hiểu câu trả lời dài kiểu suy luận + dòng MOVE:", hist >= 6, "reqs=" + fakeReqs.length);
 await G(() => window.LLMBattle.pause());
 await sleep(2500);
@@ -72,6 +82,16 @@ let h6 = 0;
 for (let i = 0; i < 40; i++) { h6 = await G(() => window.__game.Game.history.length); if (h6 > h5) break; await sleep(500); }
 const st = await G(() => document.getElementById("llmStatus").textContent);
 check("L8 API chết → dự phòng, ván vẫn đi", h6 > h5 && /dự phòng|du phong/i.test(st), "hist " + h5 + "→" + h6 + " | " + st.slice(0, 70));
+// L8b: nối tiếp khi model hết token (finish_reason=length) → gọi thêm lần 2 rồi chốt MOVE:
+await G(() => window.LLMBattle.pause());
+await G(() => window.LLMBattle.setCfg({ prov: "custom", url: "http://127.0.0.1:8767/v1/chat/completions", key: "test-key", modelW: "fake-cont", modelB: "fake-cont" }));
+const beforeCont = fakeReqs.length;
+const contRes = await G(() => window.LLMBattle.pickMove(window.__game.Game.state, "tb", window.__game.Game.history));
+const contReqs = fakeReqs.slice(beforeCont);
+check("L8b hết token → tự nối tiếp rồi chốt MOVE", !!(contRes && contRes.move) && contReqs.length === 2 && contReqs[1].messages.length === 4 && /Tiếp tục|tiếp tục/.test(contReqs[1].messages[3].content), "reqs=" + contReqs.length + " san=" + (contRes && contRes.san));
+// L8c: UI nâng cấp — checkbox trợ lý engine + khung phân tích + timer function
+const uiUp = await G(() => ({ hint: !!document.getElementById("llmHint"), analysis: !!document.getElementById("llmAnalysis"), hintOn: window.LLMBattle.getCfg().hint !== false, provs: Object.keys(window.LLMBattle.providers).join(",") }));
+check("L8c UI nâng cấp: hint engine + khung phân tích + provider mới", uiUp.hint && uiUp.analysis && uiUp.hintOn && /deepseek/.test(uiUp.provs) && /groq/.test(uiUp.provs) && /xai/.test(uiUp.provs), uiUp.provs);
 check("L9 console sạch", errors.length === 0, errors.slice(0, 3).join(" | "));
 console.log("\nTỔNG llm-battle: " + results.filter(Boolean).length + "/" + results.length + " PASS");
 await browser.close(); fake.close(); srvProc.kill(); process.exit(results.every(Boolean) ? 0 : 1);
