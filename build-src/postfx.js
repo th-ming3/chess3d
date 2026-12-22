@@ -11,8 +11,8 @@ var PostFX = (function () {
   var renderer = null, sceneRef = null, camRef = null;
   var ok = false;
   var pxRatio = 1;
-  var params = { bloomStrength: 0.30, bloomRadius: 0.58, bloomThreshold: 0.90,
-                 exposure: 1.04, vignette: 0.28, grain: 0.0, sharpen: 0.55 };
+  var params = { bloomStrength: 0.14, bloomRadius: 0.34, bloomThreshold: 1.08,
+                 exposure: 1.00, vignette: 0.16, grain: 0.0, sharpen: 0.42 };
 
   var GradeShader = {
     uniforms: {
@@ -20,9 +20,9 @@ var PostFX = (function () {
       uVignette: { value: 0.30 },
       uGrain: { value: 0.0 },
       uTime: { value: 0.0 },
-      uSat: { value: 1.06 },
+      uSat: { value: 1.05 },
       uTexel: { value: new THREE.Vector2(1 / 1400, 1 / 900) },
-      uSharp: { value: 0.55 }
+      uSharp: { value: 0.42 }
     },
     vertexShader: [
       'varying vec2 vUv;',
@@ -59,10 +59,14 @@ var PostFX = (function () {
     try {
       renderer = rend;
       var P = THREEPP;
-      composer = new P.EffectComposer(renderer, new THREE.WebGLRenderTarget(2, 2, {
-        type: THREE.HalfFloatType, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter
-      }));
-      pxRatio = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+      // Render đa mẫu 2x TRƯỚC post-process: các cạnh bezier/cột/viền của quân
+      // được lấy mẫu đúng trên hình học thật thay vì để SMAA vá ảnh đã raster.
+      var msaaRT = new THREE.WebGLRenderTarget(2, 2, {
+        type: THREE.HalfFloatType, samples: 2,
+        minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter
+      });
+      composer = new P.EffectComposer(renderer, msaaRT);
+      pxRatio = Math.max(0.5, Math.min(window.devicePixelRatio || 1, 2));
       composer.setPixelRatio(pxRatio);
 
       var rp = new P.RenderPass(null, null);
@@ -90,10 +94,7 @@ var PostFX = (function () {
       grade.uniforms.uGrain.value = params.grain;
       composer.addPass(grade);
 
-      try {
-        smaa = new P.SMAAPass(2, 2);
-        composer.addPass(smaa);
-      } catch (e2) { smaa = null; }
+      // Giữ pass không khởi tạo SMAA; MSAA vừa bật xử lý răng cưa tại nguồn.
 
       out = new P.OutputPass();
       composer.addPass(out);
@@ -110,7 +111,7 @@ var PostFX = (function () {
   }
 
   function enableDpr(r) {
-    pxRatio = Math.max(1, Math.min(r || 1, 2));
+    pxRatio = Math.max(0.5, Math.min(r || 1, 2));
     if (composer) composer.setPixelRatio(pxRatio);
     if (grade) {
       var w = window.innerWidth, h = window.innerHeight;
@@ -122,6 +123,7 @@ var PostFX = (function () {
     if (!composer) return;
     composer.setSize(w, h);   // đã tự nhân pixelRatio + gọi setSize cho từng pass
     var iw = Math.max(1, Math.round(w * pxRatio)), ih = Math.max(1, Math.round(h * pxRatio));
+    if (bloom) bloom.setSize(Math.max(1, Math.round(iw * 0.5)), Math.max(1, Math.round(ih * 0.5)));   // bloom nửa độ phân giải: giảm mạnh băng thông khi giao tranh
     if (grade) grade.uniforms.uTexel.value.set(1 / iw, 1 / ih);
   }
 

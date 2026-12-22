@@ -147,7 +147,9 @@
     var R = Scene3D.renderer;
     if (R && R.shadowMap) {
       _shadowTick++;
-      if (_shadowTick % 3 === 0) R.shadowMap.needsUpdate = true;
+      var shadowEvery = 3;
+      try { if (Game.busy) shadowEvery = 4; } catch (e) {}   // đang đi/đánh: bóng cập nhật thưa hơn để hết giật
+      if (_shadowTick % shadowEvery === 0) R.shadowMap.needsUpdate = true;
     }
     Scene3D.render(dt);
     requestAnimationFrame(loop);

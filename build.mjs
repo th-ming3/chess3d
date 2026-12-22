@@ -3,7 +3,7 @@ import fs from "fs";
 const dir = "D:/Temp/opencode/chess3d-qa";
 let html = fs.readFileSync(dir + "/index.html", "utf8");
 const map = {
-  0: "assets.js", 1: ["three.js", "postfx.js"], 3: "audio.js", 4: "warriors.js",
+  0: "assets.js", 1: ["three.js", "postfx.js", "gltf-loader.js"], 3: "audio.js", 4: "warriors.js",
   5: "scene.js", 6: "game.js", 7: "llm-battle.js", 8: "ui.js", 9: "main.js",
 };
 let idx = 0, count = 0;

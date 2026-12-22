@@ -16,14 +16,18 @@ var Scene3D = (function () {
   var flashLight;
 
   // camera orbit (có damping)
-  var cam = { theta: 0, phi: 0.50, radius: 11.6, tx: 0, ty: 0.62, tz: 0 };
-  var camT = { theta: 0, phi: 0.50, radius: 11.6, tx: 0, ty: 0.62, tz: 0 };
+  var cam = { theta: 1.1, phi: 0.52, radius: 14, tx: 0, ty: 0.9, tz: 0 };
+  var camT = { theta: 1.1, phi: 0.52, radius: 14, tx: 0, ty: 0.9, tz: 0 };
   var shakeAmp = 0, shakeT = 0;
 
   // highlight
   var hlLast = [], hlSel, hlHover, hlCheck, legalPool = [];
   var squaresMesh, groundMesh;
   var sparks = [], rings = [], slashes = [];
+  var clockProp = null, clockFaceW = null, clockFaceB = null, clockBtnW3 = null, clockBtnB3 = null;
+  var sparkPool = [], slashPool = [], slashGeoShared = null;
+  var shardPool = [], shards = [], dustPool = [], dusts = [], soulPool = [], souls = [], _softTex = null;
+  var weaponTrail = null;   // pool FX: ăn quân không cấp phát geometry/material mới
   var motes = null, moteVel = [];
   var glowWhite; // (unused placeholder)
   var cine = { on: false, t: 0, dur: 2.15, saved: null, back: false };
@@ -87,10 +91,10 @@ var Scene3D = (function () {
         var ox = Math.floor(Math.random() * 600), oy = Math.floor(Math.random() * 600);
         g.drawImage(src, ox, oy, 424, 424, f * cell, r * cell, cell, cell);
         if (light) {
-          g.fillStyle = 'rgba(250,228,196,0.30)';
+          g.fillStyle = 'rgba(250,228,196,0.27)';
           g.fillRect(f * cell, r * cell, cell, cell);
         } else {
-          g.fillStyle = 'rgba(30,15,5,0.52)';
+          g.fillStyle = 'rgba(30,15,5,0.48)';
           g.fillRect(f * cell, r * cell, cell, cell);
         }
         // khe hở giữa các ô
@@ -122,7 +126,7 @@ var Scene3D = (function () {
       var gt = woodTex.clone();
       gt.needsUpdate = true;
       gt.anisotropy = renderer.capabilities.getMaxAnisotropy();
-      gt.repeat.set(10, 10);
+      gt.repeat.set(36, 36);
       groundMesh.material.map = gt;
       groundMesh.material.color.set(0x9a8874);
       groundMesh.material.needsUpdate = true;
@@ -142,7 +146,7 @@ var Scene3D = (function () {
     lg.addColorStop(0.52, '#a89madd'.replace('m', ''));
     lg.addColorStop(0.52, '#a89578');
     lg.addColorStop(0.72, '#5d4a34');
-    lg.addColorStop(1.00, '#241a12');
+    lg.addColorStop(1.00, '#453322');
     g.fillStyle = lg; g.fillRect(0, 0, W2, H2);
 
     // 4 softbox lớn -> vệt bắt sáng dài trên giáp đánh bóng
@@ -204,15 +208,108 @@ var Scene3D = (function () {
     return tex;
   }
 
+  function makeBackdropTexture() {
+    var W3 = 2048, H3 = 512;
+    var c = document.createElement('canvas'); c.width = W3; c.height = H3;
+    var g = c.getContext('2d');
+    var lg = g.createLinearGradient(0, 0, 0, H3);
+    lg.addColorStop(0.00, '#05070c');
+    lg.addColorStop(0.45, '#0b0f16');
+    lg.addColorStop(0.72, '#2b2013');
+    lg.addColorStop(1.00, '#241a12');
+    g.fillStyle = lg; g.fillRect(0, 0, W3, H3);
+    // dãy vòm xa: cột tối + ô cửa phát sáng ấm mờ sau lưng bàn cờ
+    var bays = 12, bw = W3 / bays;
+    for (var bi = 0; bi < bays; bi++) {
+      var bx = bi * bw;
+      var glow = g.createRadialGradient(bx + bw / 2, 300, 8, bx + bw / 2, 300, bw * 0.62);
+      glow.addColorStop(0, 'rgba(255,190,110,0.20)');
+      glow.addColorStop(1, 'rgba(255,190,110,0)');
+      g.fillStyle = glow;
+      g.fillRect(bx, 120, bw, 330);
+      g.fillStyle = 'rgba(3,4,6,0.88)';
+      g.fillRect(bx + 10, 190, bw - 20, 260);
+      g.beginPath(); g.arc(bx + bw / 2, 190, bw / 2 - 10, Math.PI, 0); g.fill();
+      g.fillStyle = 'rgba(20,16,12,0.95)';
+      g.fillRect(bx - 5, 170, 10, 280);
+      g.fillStyle = 'rgba(233,196,106,0.10)';
+      g.fillRect(bx - 5, 168, 10, 3);
+    }
+    g.fillStyle = 'rgba(233,196,106,0.07)';
+    g.fillRect(0, 96, W3, 3);
+    for (var si2 = 0; si2 < 500; si2++) {
+      g.fillStyle = Math.random() < 0.5 ? 'rgba(255,220,170,0.5)' : 'rgba(180,200,230,0.4)';
+      g.fillRect(Math.random() * W3, Math.random() * H3 * 0.7, 1.4, 1.4);
+    }
+    var tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    return tex;
+  }
+
   /* ===================== bàn cờ ===================== */
   function buildBoard() {
     var board = new THREE.Group();
     scene.add(board);
 
+    // Bàn thi đấu gỗ lớn dưới bàn cờ + hai ghế đối diện
+    var stageGroup = new THREE.Group(); board.add(stageGroup); window.__stageGroupRef = stageGroup;
+    var tableMat = new THREE.MeshStandardMaterial({ color: 0x4a3220, metalness: 0.05, roughness: 0.62, envMapIntensity: 0.5 });
+    var tableTop = new THREE.Mesh(new THREE.BoxGeometry(12.5, 0.18, 12.5), tableMat);
+    tableTop.position.y = -0.09; tableTop.castShadow = tableTop.receiveShadow = true;
+    stageGroup.add(tableTop);
+    var apron = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.18, 11.2), tableMat);
+    apron.position.y = -0.27; stageGroup.add(apron);
+    [[-5.4, -5.4], [5.4, -5.4], [-5.4, 5.4], [5.4, 5.4]].forEach(function (lp) {
+      var leg2 = new THREE.Mesh(new THREE.BoxGeometry(0.38, 1.06, 0.38), tableMat);
+      leg2.position.set(lp[0], -0.75, lp[1]); leg2.castShadow = true; stageGroup.add(leg2);
+    });
+    [[0, -5.4], [0, 5.4]].forEach(function (sp) {
+      var stretch = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.14, 0.14), tableMat);
+      stretch.position.set(sp[0], -1.08, sp[1]); stageGroup.add(stretch);
+    });
+    var goldTrimMat = new THREE.MeshStandardMaterial({ color: 0x9a7a34, metalness: 0.9, roughness: 0.45, envMapIntensity: 0.7 });
+    [[0, 6.24], [0, -6.24]].forEach(function (gp) {
+      var gt1 = new THREE.Mesh(new THREE.BoxGeometry(12.5, 0.02, 0.03), goldTrimMat);
+      gt1.position.set(gp[0], -0.012, gp[1]); stageGroup.add(gt1);
+    });
+    [[6.24, 0], [-6.24, 0]].forEach(function (gp) {
+      var gt2 = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.02, 12.5), goldTrimMat);
+      gt2.position.set(gp[0], -0.012, gp[1]); stageGroup.add(gt2);
+    });
+    // Đồng hồ thi đấu vật lý cạnh bàn cờ (hiện khi bật chế độ đồng hồ)
+    clockProp = new THREE.Group();
+    var clockBodyMat = new THREE.MeshStandardMaterial({ color: 0x1c1e24, metalness: 0.35, roughness: 0.5, envMapIntensity: 0.8 });
+    var clockBody = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.2, 0.55), clockBodyMat);
+    clockBody.position.y = 0.1; clockBody.castShadow = true; clockProp.add(clockBody);
+    var clockTrim = new THREE.Mesh(new THREE.BoxGeometry(1.54, 0.03, 0.59), goldTrimMat);
+    clockTrim.position.y = 0.015; clockProp.add(clockTrim);
+    function makeClockFace(label) {
+      var cv = document.createElement('canvas'); cv.width = 256; cv.height = 96;
+      var tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+      var face = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.03, 0.36), new THREE.MeshBasicMaterial({ color: 0x0a0d12 }));
+      face.position.set(label === 'TRẮNG' ? -0.37 : 0.37, 0.215, -0.02);
+      face.rotation.x = -0.38;
+      clockProp.add(face);
+      return { cv: cv, tex: tex, label: label, mesh: face };
+    }
+    clockFaceW = makeClockFace('TRẮNG');
+    clockFaceB = makeClockFace('ĐEN');
+    function clockButton(x, hex) {
+      var bt = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.105, 0.055, 20), new THREE.MeshStandardMaterial({ color: hex, metalness: 0.3, roughness: 0.45, envMapIntensity: 0.8 }));
+      bt.position.set(x, 0.225, 0.16); bt.castShadow = true; clockProp.add(bt); return bt;
+    }
+    clockBtnW3 = clockButton(-0.37, 0xd8d2c2);
+    clockBtnB3 = clockButton(0.37, 0x8e242a);
+    clockProp.position.set(5.42, 0, -1.6);
+    clockProp.rotation.y = -0.45;
+    clockProp.visible = false;
+    board.add(clockProp);
+
     // đế đá cẩm thạch
     var marbleMat = new THREE.MeshPhysicalMaterial({
-      color: 0x9a948c, metalness: 0.05, roughness: 0.30,
-      clearcoat: 0.85, clearcoatRoughness: 0.18, envMapIntensity: 1.0
+      color: 0x6f6a63, metalness: 0.05, roughness: 0.42,
+      clearcoat: 0.5, clearcoatRoughness: 0.3, envMapIntensity: 0.7
     });
     if (ASSET.marble) {
       var mimg = new Image();
@@ -252,6 +349,11 @@ var Scene3D = (function () {
     var trimL = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.015, 9.0), trimMat);
     trimL.position.set(-3.995, 0.362, 0); board.add(trimL);
     var trimR = trimL.clone(); trimR.position.x = 3.995; board.add(trimR);
+    [[-4.25, -4.25], [4.25, -4.25], [-4.25, 4.25], [4.25, 4.25]].forEach(function (cn) {
+      var fin = new THREE.Mesh(new THREE.SphereGeometry(0.035, 14, 10), trimMat);
+      fin.position.set(cn[0], 0.385, cn[1]);
+      board.add(fin);
+    });
 
     // tường bên trong khung (từ mặt ô 0.335 lên 0.36)
     var wallMat = new THREE.MeshStandardMaterial({ color: 0x2f1f12, metalness: 0.1, roughness: 0.7 });
@@ -283,11 +385,11 @@ var Scene3D = (function () {
 
     // mặt bàn (bàn gỗ lớn)
     var groundMat = new THREE.MeshStandardMaterial({
-      color: 0x8a7a66, metalness: 0.05, roughness: 0.8, envMapIntensity: 0.4
+      color: 0x77664f, metalness: 0.05, roughness: 0.8, envMapIntensity: 0.4
     });
-    groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(70, 70), groundMat);
+    groundMesh = new THREE.Mesh(new THREE.PlaneGeometry(260, 260), groundMat);   // mép đất nằm ngoài fog far=95: hết vệt chân trời
     groundMesh.rotation.x = -Math.PI / 2;
-    groundMesh.position.y = -0.001;
+    groundMesh.position.y = -1.28;   // sàn dưới chân bàn thi đấu
     groundMesh.receiveShadow = true;
     scene.add(groundMesh);
 
@@ -424,53 +526,58 @@ var Scene3D = (function () {
 
   /* ===================== FX ===================== */
   function spark(pos, color) {
-    var N = 18;
-    var geo = new THREE.BufferGeometry();
-    var arr = new Float32Array(N * 3);
-    var vel = [];
-    for (var i = 0; i < N; i++) {
-      arr[i * 3] = pos.x; arr[i * 3 + 1] = pos.y; arr[i * 3 + 2] = pos.z;
-      var th = Math.random() * Math.PI * 2, ph = Math.random() * Math.PI;
-      var sp = 1.4 + Math.random() * 2.2;
-      vel.push(new THREE.Vector3(
-        Math.sin(ph) * Math.cos(th) * sp,
-        Math.abs(Math.cos(ph)) * sp * 1.2 + 0.8,
-        Math.sin(ph) * Math.sin(th) * sp
-      ));
+    var item = null;
+    for (var pi = 0; pi < sparkPool.length; pi++) if (!sparkPool[pi].active) { item = sparkPool[pi]; break; }
+    if (!item) {
+      var geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(12 * 6), 3));
+      var pts = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false }));
+      pts.frustumCulled = false;
+      pts.visible = false;
+      scene.add(pts);
+      item = { pts: pts, vel: [], life: 0.34, t: 0, active: false };
+      for (var vi = 0; vi < 12; vi++) item.vel.push(new THREE.Vector3());
+      sparkPool.push(item);
     }
-    geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
-    var m = new THREE.PointsMaterial({
-      color: new THREE.Color(color || 0xffd27a).multiplyScalar(2.3), size: 0.085, transparent: true, opacity: 1,
-      blending: THREE.AdditiveBlending, depthWrite: false
-    });
-    var pts = new THREE.Points(geo, m);
-    pts.frustumCulled = false;
-    scene.add(pts);
-    sparks.push({ pts: pts, vel: vel, life: 0.6, t: 0 });
+    var arr = item.pts.geometry.attributes.position.array;
+    for (var i = 0; i < item.vel.length; i++) {
+      var j = i * 6;
+      arr[j] = arr[j + 3] = pos.x; arr[j + 1] = arr[j + 4] = pos.y; arr[j + 2] = arr[j + 5] = pos.z;
+      var th = Math.random() * Math.PI * 2, ph = Math.random() * Math.PI;
+      var sp = 0.62 + Math.random() * 1.15;
+      item.vel[i].set(Math.sin(ph) * Math.cos(th) * sp, (Math.random() - 0.18) * sp + 0.18, Math.sin(ph) * Math.sin(th) * sp);
+    }
+    item.pts.geometry.attributes.position.needsUpdate = true;
+    item.pts.material.color.copy(new THREE.Color(color || 0xffd27a).multiplyScalar(1.6));
+    item.pts.material.opacity = 1.0;
+    item.pts.visible = true;
+    item.t = 0; item.life = 0.34; item.active = true;
+    if (sparks.indexOf(item) < 0) sparks.push(item);
   }
 
   function ringFx(pos, color) {
     var m = new THREE.Mesh(
       new THREE.RingGeometry(0.12, 0.17, 28),
       new THREE.MeshBasicMaterial({
-        color: new THREE.Color(color || 0xffc46a).multiplyScalar(2.4), transparent: true, opacity: 0.9,
+        color: new THREE.Color(color || 0xffc46a).multiplyScalar(1.35), transparent: true, opacity: 0.68,
         blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
       })
     );
-    m.position.copy(pos);
+    m.position.set(pos.x, BOARD_Y + 0.014, pos.z);
+    m.rotation.x = -Math.PI / 2;
     m.renderOrder = 5;
     scene.add(m);
-    rings.push({ mesh: m, life: 0.45, t: 0 });
+    rings.push({ mesh: m, life: 0.34, t: 0 });
   }
 
   function flash(pos, color, intensity) {
     if (!flashLight) {
-      flashLight = new THREE.PointLight(0xffddaa, 0, 6, 2);
+      flashLight = new THREE.PointLight(0xffddaa, 0, 5.5, 2);
       scene.add(flashLight);
     }
     flashLight.position.copy(pos);
     flashLight.color.set(color || 0xffcc88);
-    flashLight.intensity = intensity || 14;
+    flashLight.intensity = intensity || 5;
   }
 
   function contactShadow(holder, radius) {
@@ -485,7 +592,7 @@ var Scene3D = (function () {
       g.fillStyle = rg; g.fillRect(0, 0, 128, 128);
       _csTex = new THREE.CanvasTexture(c);
       _csGeo = new THREE.PlaneGeometry(1, 1);
-      _csMat = new THREE.MeshBasicMaterial({ map: _csTex, transparent: true, depthWrite: false, opacity: 0.62 });
+      _csMat = new THREE.MeshBasicMaterial({ map: _csTex, transparent: true, depthWrite: false, opacity: 0.45 });
     }
     var m = new THREE.Mesh(_csGeo, _csMat);
     m.rotation.x = -Math.PI / 2;
@@ -498,23 +605,615 @@ var Scene3D = (function () {
   }
 
   function slashFx(pos, yaw, color) {
-    var geo = new THREE.RingGeometry(0.30, 0.62, 22, 1, -0.9, 1.8);
-    var m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
-      color: new THREE.Color(color || 0xffe2a8).multiplyScalar(2.2),
-      transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending,
-      depthWrite: false, side: THREE.DoubleSide
-    }));
-    m.position.copy(pos);
-    m.rotation.y = (yaw || 0) + Math.PI / 2;
-    m.rotation.z = -0.45;
-    m.renderOrder = 6;
-    scene.add(m);
-    slashes.push({ mesh: m, t: 0, life: 0.22 });
+    var item = null;
+    for (var pi = 0; pi < slashPool.length; pi++) if (!slashPool[pi].active) { item = slashPool[pi]; break; }
+    if (!item) {
+      if (!slashGeoShared) slashGeoShared = new THREE.RingGeometry(0.34, 0.88, 26, 1, -0.9, 1.8);
+      var grp = new THREE.Group();
+      var layers = [];
+      var layerDefs = [{ s: 1.28, o: 0.5, rz: -0.14 }, { s: 1.0, o: 0.85, rz: 0 }, { s: 0.7, o: 1.0, rz: 0.14 }];
+      for (var li = 0; li < layerDefs.length; li++) {
+        var lm = new THREE.Mesh(slashGeoShared, new THREE.MeshBasicMaterial({ transparent: true, opacity: layerDefs[li].o, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+        lm.scale.set(layerDefs[li].s, layerDefs[li].s, 1);
+        lm.rotation.z = layerDefs[li].rz;
+        lm.renderOrder = 6;
+        grp.add(lm);
+        layers.push({ m: lm.material, base: layerDefs[li].o });
+      }
+      grp.visible = false;
+      scene.add(grp);
+      item = { grp: grp, layers: layers, t: 0, life: 0.28, active: false };
+      slashPool.push(item);
+    }
+    var colr = new THREE.Color(color || 0xffe2a8).multiplyScalar(1.6);
+    for (var ci = 0; ci < item.layers.length; ci++) { item.layers[ci].m.color.copy(colr); item.layers[ci].m.opacity = item.layers[ci].base; }
+    item.grp.position.copy(pos);
+    item.grp.rotation.set(0, (yaw || 0) + Math.PI / 2, -0.45);
+    item.grp.scale.set(0.72, 0.72, 1);
+    item.grp.visible = true;
+    item.t = 0; item.life = 0.28; item.active = true;
+    if (slashes.indexOf(item) < 0) slashes.push(item);
+  }
+
+  function softTexture() {
+    if (_softTex) return _softTex;
+    var c = document.createElement('canvas'); c.width = c.height = 64;
+    var g = c.getContext('2d');
+    var rg = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+    rg.addColorStop(0, 'rgba(255,255,255,1)');
+    rg.addColorStop(0.4, 'rgba(255,255,255,0.5)');
+    rg.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = rg; g.fillRect(0, 0, 64, 64);
+    _softTex = new THREE.CanvasTexture(c);
+    return _softTex;
+  }
+
+  function debrisBurst(pos, color) {
+    for (var n2 = 0; n2 < 10; n2++) {
+      var sh = null;
+      for (var i = 0; i < shardPool.length; i++) if (!shardPool[i].active) { sh = shardPool[i]; break; }
+      if (!sh) {
+        var m2 = new THREE.Mesh(new THREE.TetrahedronGeometry(0.02), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.95, depthWrite: false }));
+        m2.visible = false; m2.renderOrder = 6;
+        scene.add(m2);
+        sh = { mesh: m2, vel: new THREE.Vector3(), spin: new THREE.Vector3(), life: 0.5, t: 0, active: false };
+        shardPool.push(sh);
+      }
+      sh.active = true;
+      sh.t = 0; sh.life = 0.45 + Math.random() * 0.2;
+      sh.mesh.material.color.copy(new THREE.Color(color || 0xffd27a).multiplyScalar(1.25));
+      sh.mesh.material.opacity = 0.95;
+      sh.mesh.position.copy(pos);
+      sh.mesh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      var th = Math.random() * Math.PI * 2, spd = 0.7 + Math.random() * 1.5;
+      sh.vel.set(Math.cos(th) * spd, 1.1 + Math.random() * 1.6, Math.sin(th) * spd);
+      sh.spin.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 14);
+      var sc3 = 0.7 + Math.random() * 0.9;
+      sh.mesh.scale.set(sc3, sc3, sc3);
+      sh.mesh.visible = true;
+      shards.push(sh);
+    }
+  }
+
+  function dustBurst(pos, color) {
+    var item = null;
+    for (var i = 0; i < dustPool.length; i++) if (!dustPool[i].active) { item = dustPool[i]; break; }
+    if (!item) {
+      var spr = new THREE.Sprite(new THREE.SpriteMaterial({ map: softTexture(), color: 0xcbb59a, transparent: true, opacity: 0, depthWrite: false }));
+      spr.visible = false; spr.renderOrder = 5;
+      scene.add(spr);
+      item = { spr: spr, t: 0, life: 0.45, active: false };
+      dustPool.push(item);
+    }
+    item.spr.material.color.set(color || 0xcbb59a);
+    item.spr.position.set(pos.x, Math.max(BOARD_Y + 0.10, pos.y - 0.18), pos.z);
+    item.spr.scale.set(0.18, 0.18, 1);
+    item.spr.material.opacity = 0.42;
+    item.spr.visible = true;
+    item.t = 0; item.life = 0.45; item.active = true;
+    dusts.push(item);
+  }
+
+  function soulBurst(pos, color) {
+    var item = null;
+    for (var i = 0; i < soulPool.length; i++) if (!soulPool[i].active) { item = soulPool[i]; break; }
+    if (!item) {
+      var geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(20 * 3), 3));
+      var pts = new THREE.Points(geo, new THREE.PointsMaterial({ map: softTexture(), transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, size: 0.07, sizeAttenuation: true }));
+      pts.frustumCulled = false; pts.visible = false; pts.renderOrder = 6;
+      scene.add(pts);
+      item = { pts: pts, vel: [], ph: [], life: 0.9, t: 0, active: false };
+      for (var vi = 0; vi < 20; vi++) { item.vel.push(new THREE.Vector3()); item.ph.push(Math.random() * 6.28); }
+      soulPool.push(item);
+    }
+    var arr = item.pts.geometry.attributes.position.array;
+    for (var j = 0; j < item.vel.length; j++) {
+      var a2 = Math.random() * Math.PI * 2, rr = Math.random() * 0.09;
+      arr[j * 3] = pos.x + Math.cos(a2) * rr;
+      arr[j * 3 + 1] = pos.y + Math.random() * 0.08;
+      arr[j * 3 + 2] = pos.z + Math.sin(a2) * rr;
+      item.vel[j].set((Math.random() - 0.5) * 0.1, 0.45 + Math.random() * 0.45, (Math.random() - 0.5) * 0.1);
+    }
+    item.pts.geometry.attributes.position.needsUpdate = true;
+    item.pts.material.color.copy(new THREE.Color(color || 0xffe2b8).multiplyScalar(1.3));
+    item.pts.material.opacity = 0.85;
+    item.pts.visible = true;
+    item.t = 0; item.life = 0.9; item.active = true;
+    souls.push(item);
+  }
+
+  // Vệt vũ khí ribbon (kỹ thuật TrailRenderer: bám đoạn lưỡi, tắt dần về đuôi)
+  function ensureWeaponTrail() {
+    if (weaponTrail) return weaponTrail;
+    var geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(26 * 2 * 3), 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(26 * 2 * 3), 3));
+    var idx = [];
+    for (var i = 0; i < 25; i++) { var a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
+    geo.setIndex(idx);
+    geo.setDrawRange(0, 0);
+    var mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 7;
+    mesh.visible = false;
+    scene.add(mesh);
+    weaponTrail = { mesh: mesh, geo: geo, samples: [], active: false, fade: 0, obj: null, dir: 1, len: 0.34, color: new THREE.Color(0xffd98a) };
+    return weaponTrail;
+  }
+  function sampleWeaponTrail(tr, force) {
+    if (!tr.obj) return;
+    tr.obj.updateWorldMatrix(true, false);
+    var a = tr.obj.localToWorld(new THREE.Vector3(0, tr.dir * 0.16, 0));
+    var b = tr.obj.localToWorld(new THREE.Vector3(0, tr.dir * tr.len, 0));
+    var last = tr.samples[0];
+    if (!force && last && last[0].distanceToSquared(a) < 0.000004 && last[1].distanceToSquared(b) < 0.000004) return;
+    tr.samples.unshift([a, b]);
+    if (tr.samples.length > 26) tr.samples.pop();
+  }
+  function weaponTrailStart(obj, colorHex, dirSign, headLen) {
+    var tr = ensureWeaponTrail();
+    tr.obj = obj;
+    tr.dir = dirSign || 1;
+    tr.len = headLen || 0.34;
+    tr.color.copy(new THREE.Color(colorHex || 0xffd98a)).multiplyScalar(0.9);
+    tr.samples.length = 0;
+    tr.active = true;
+    tr.fade = 1;
+    tr.mesh.visible = true;
+    sampleWeaponTrail(tr, true);
+  }
+  function weaponTrailEnd() { if (weaponTrail) weaponTrail.active = false; }
+  function updateWeaponTrail(dt) {
+    var tr = weaponTrail;
+    if (!tr || !tr.mesh.visible) return;
+    if (tr.active) sampleWeaponTrail(tr, false);
+    else {
+      tr.fade -= dt * 5;
+      if (tr.fade <= 0) { tr.mesh.visible = false; tr.samples.length = 0; tr.geo.setDrawRange(0, 0); return; }
+    }
+    var pos = tr.geo.attributes.position, col = tr.geo.attributes.color;
+    var n = tr.samples.length;
+    for (var i = 0; i < 26; i++) {
+      var s = tr.samples[Math.min(i, Math.max(0, n - 1))];
+      var fade = n ? Math.pow(1 - i / 26, 2.2) * tr.fade : 0;
+      for (var k = 0; k < 2; k++) {
+        var vi = (i * 2 + k) * 3;
+        if (s) { pos.array[vi] = s[k].x; pos.array[vi + 1] = s[k].y; pos.array[vi + 2] = s[k].z; }
+        col.array[vi] = tr.color.r * fade;
+        col.array[vi + 1] = tr.color.g * fade;
+        col.array[vi + 2] = tr.color.b * fade;
+      }
+    }
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+    tr.geo.setDrawRange(0, n > 1 ? (n - 1) * 6 : 0);
+  }
+
+  var FLOOR_Y = -1.28;    // mặt sàn
+  var hands = {};
+  function makeHandMesh(skinHex, sleeveHex, thumbSide) {
+    var grp = new THREE.Group();
+    var mSkin = new THREE.MeshStandardMaterial({ color: skinHex, roughness: 0.62, metalness: 0.0, envMapIntensity: 0.7 });
+    var mSleeve = new THREE.MeshStandardMaterial({ color: sleeveHex, roughness: 0.88, metalness: 0.0, envMapIntensity: 0.5 });
+    function part(geo, mat, x, y, z, rx) { var mm = new THREE.Mesh(geo, mat); mm.position.set(x, y, z); if (rx) mm.rotation.x = rx; mm.castShadow = true; grp.add(mm); return mm; }
+    var palm = part(new THREE.SphereGeometry(0.09, 14, 10), mSkin, 0, 0, 0, 0); palm.scale.set(1.05, 0.45, 1.3);
+    part(new THREE.CapsuleGeometry(0.042, 0.4, 4, 10), mSkin, 0, 0.012, 0.3, Math.PI / 2);
+    part(new THREE.CylinderGeometry(0.058, 0.064, 0.09, 14), mSleeve, 0, 0.012, 0.5, Math.PI / 2);
+    part(new THREE.CylinderGeometry(0.062, 0.074, 0.36, 14), mSleeve, 0, 0.012, 0.72, Math.PI / 2);
+    var fingers = [];
+    var fxOff = [-0.056, -0.019, 0.019, 0.056];
+    var fLen = [0.05, 0.062, 0.058, 0.045];
+    for (var fi = 0; fi < 4; fi++) {
+      var fp = new THREE.Group(); fp.position.set(fxOff[fi], -0.005, -0.095); grp.add(fp);
+      var seg1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.0135, fLen[fi], 3, 8), mSkin);
+      seg1.rotation.x = -Math.PI / 2; seg1.position.z = -fLen[fi] / 2; seg1.castShadow = true; fp.add(seg1);
+      var fp2 = new THREE.Group(); fp2.position.z = -fLen[fi]; fp.add(fp2);
+      var seg2 = new THREE.Mesh(new THREE.CapsuleGeometry(0.0115, fLen[fi] * 0.72, 3, 8), mSkin);
+      seg2.rotation.x = -Math.PI / 2; seg2.position.z = -fLen[fi] * 0.36; seg2.castShadow = true; fp2.add(seg2);
+      fingers.push({ p1: fp, p2: fp2 });
+    }
+    var thumb = new THREE.Group(); thumb.position.set(thumbSide * 0.085, -0.01, -0.03); thumb.rotation.y = thumbSide * -0.7; grp.add(thumb);
+    var th1 = new THREE.Mesh(new THREE.CapsuleGeometry(0.014, 0.045, 3, 8), mSkin);
+    th1.rotation.x = -Math.PI / 2; th1.position.z = -0.028; th1.castShadow = true; thumb.add(th1);
+    var thumb2 = new THREE.Group(); thumb2.position.z = -0.05; thumb.add(thumb2);
+    var th2 = new THREE.Mesh(new THREE.CapsuleGeometry(0.012, 0.034, 3, 8), mSkin);
+    th2.rotation.x = -Math.PI / 2; th2.position.z = -0.02; th2.castShadow = true; thumb2.add(th2);
+    grp.userData = { fingers: fingers, thumb: thumb, thumb2: thumb2 };
+    return grp;
+  }
+  function applyHandCurl(hd, c) {
+    hd.curl = c;
+    for (var i = 0; i < hd.fingers.length; i++) { hd.fingers[i].p1.rotation.x = -0.25 - c * 0.75; hd.fingers[i].p2.rotation.x = -0.15 - c * 0.95; }
+    hd.thumb.rotation.x = -0.1 - c * 0.3;
+    hd.thumb2.rotation.x = -0.2 - c * 0.7;
+  }
+  function ensureHand(color) {
+    if (hands[color]) return hands[color];
+    var sideDir = color === 'w' ? 1 : -1;
+    var grp = makeHandMesh(color === 'w' ? 0xd9a77c : 0xb98862, color === 'w' ? 0x243d78 : 0x5c1b21, color === 'w' ? -1 : 1);
+    grp.rotation.y = color === 'w' ? 0 : Math.PI;
+    var rest = new THREE.Vector3(0, 0.14, sideDir * 5.1);
+    grp.position.copy(rest);
+    grp.visible = false;   // tay chỉ xuất hiện khi người chơi thò vào di quân
+    scene.add(grp);
+    var hd = { grp: grp, fingers: grp.userData.fingers, thumb: grp.userData.thumb, thumb2: grp.userData.thumb2, rest: rest, sideDir: sideDir, mode: 'rest', from: rest.clone(), to: rest.clone(), t: 0, dur: 0.38 };
+    hands[color] = hd;
+    applyHandCurl(hd, 0.25);
+    return hd;
+  }
+  function handSet(color, pos, curl) {
+    var hd = ensureHand(color);
+    hd.mode = 'follow';
+    hd.grp.visible = true;
+    hd.grp.position.copy(pos);
+    applyHandCurl(hd, curl == null ? 0.8 : curl);
+  }
+  function handRetire(color) {
+    var hd = ensureHand(color);
+    if (hd.mode === 'retire') return;
+    hd.mode = 'retire'; hd.t = 0; hd.dur = 0.38;
+    hd.from.copy(hd.grp.position); hd.to.copy(hd.rest);
+  }
+  function updateHands(dt) {
+    for (var key in hands) {
+      var hd = hands[key];
+      if (hd.mode === 'retire') {
+        hd.t += dt;
+        var k = Math.min(1, hd.t / hd.dur);
+        var e = k * k * (3 - 2 * k);
+        hd.grp.position.lerpVectors(hd.from, hd.to, e);
+        hd.grp.position.y += Math.sin(e * Math.PI) * 0.12;
+        applyHandCurl(hd, 0.8 * (1 - e) + 0.25 * e);
+        if (k >= 1) { hd.mode = 'rest'; hd.grp.visible = false; }
+      }
+    }
+  }
+
+  function drawClockFace(face, text, active) {
+    var g2 = face.cv.getContext('2d');
+    g2.fillStyle = '#07090d'; g2.fillRect(0, 0, 256, 96);
+    g2.fillStyle = active ? '#ffd98a' : '#8fa3c8';
+    g2.font = '700 15px Consolas, monospace'; g2.textAlign = 'left';
+    g2.fillText(face.label, 12, 24);
+    g2.font = '700 46px Consolas, monospace'; g2.textAlign = 'center';
+    g2.fillText(text, 128, 72);
+    face.tex.needsUpdate = true;
+    face.mesh.material.color.set(0xffffff);
+    face.mesh.material.map = face.tex;
+    face.mesh.material.needsUpdate = true;
+  }
+  function setClockFaces(wText, bText, activeSide, on) {
+    if (!clockProp) return;
+    clockProp.visible = !!on;
+    if (!on) return;
+    drawClockFace(clockFaceW, wText, activeSide === 'w');
+    drawClockFace(clockFaceB, bText, activeSide === 'b');
+    clockBtnW3.position.y = activeSide === 'w' ? 0.245 : 0.212;
+    clockBtnB3.position.y = activeSide === 'b' ? 0.245 : 0.212;
+  }
+
+  function loadStageModels() {
+    if (!THREEPP || !THREEPP.GLTFLoader) return;
+    var loader; try { loader = new THREEPP.GLTFLoader(); } catch (e) { return; }
+    var loaded = 0;
+    function finishOne() {
+      loaded++;
+      if (loaded >= 1) {
+        if (window.__stageGroupRef) window.__stageGroupRef.visible = false;
+        window.__stageModelsLoaded = true;
+      }
+    }
+    function placeRoot(root, targetH, yBase) {
+      var box = new THREE.Box3().setFromObject(root);
+      var h = Math.max(0.001, box.max.y - box.min.y);
+      var s = targetH / h;
+      root.scale.setScalar(s);
+      box = new THREE.Box3().setFromObject(root);
+      var c = new THREE.Vector3(); box.getCenter(c);
+      root.position.x += -c.x;
+      root.position.z += -c.z;
+      root.position.y += yBase - box.min.y;
+      root.traverse(function (o) { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+      scene.add(root);
+      return root;
+    }
+    loader.load('assets/models/WoodenTable_02/WoodenTable_02_2k.gltf', function (gltf) {
+      try { placeRoot(gltf.scene, 1.28, -1.28); } catch (e) {}
+      finishOne();
+    }, undefined, function () { finishOne(); });
+      }
+
+  /* ===================== 2 bàn phụ: cờ tướng + cờ vây =====================
+     Mô hình 3D cùng ngôn ngữ bàn chính: đế cẩm thạch, khung gỗ viền vàng, mặt
+     bàn vẽ canvas nét cao, quân là mesh 3D thật (đĩa cờ tướng khắc chữ, sỏi
+     cờ vây bóng). Hai bàn gỗ riêng đặt hai bên bàn chính. */
+  function buildSideBoards() {
+    var MAXANISO = renderer.capabilities.getMaxAnisotropy();
+    var tableMat = new THREE.MeshStandardMaterial({ color: 0x4a3220, metalness: 0.05, roughness: 0.62, envMapIntensity: 0.5 });
+    var frameMat = new THREE.MeshStandardMaterial({ color: 0x543822, metalness: 0.15, roughness: 0.55, envMapIntensity: 0.5 });
+    var slabMat = new THREE.MeshPhysicalMaterial({ color: 0x6f6a63, metalness: 0.05, roughness: 0.42, clearcoat: 0.5, clearcoatRoughness: 0.3, envMapIntensity: 0.7 });
+    var inlayMat = new THREE.MeshStandardMaterial({ color: 0x2f1f12, metalness: 0.1, roughness: 0.7 });
+    var goldMat = new THREE.MeshStandardMaterial({ color: 0xe9c46a, metalness: 0.9, roughness: 0.3, envMapIntensity: 1 });
+    var aoMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false });
+
+    var _blobTex = null;
+    function blobTex() {
+      if (_blobTex) return _blobTex;
+      var c = document.createElement('canvas'); c.width = c.height = 256;
+      var g = c.getContext('2d');
+      var rg = g.createRadialGradient(128, 128, 18, 128, 128, 126);
+      rg.addColorStop(0, 'rgba(0,0,0,0.78)');
+      rg.addColorStop(0.52, 'rgba(0,0,0,0.46)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = rg; g.fillRect(0, 0, 256, 256);
+      _blobTex = new THREE.CanvasTexture(c);
+      return _blobTex;
+    }
+
+    function buildSideTable(cx, cz, W, D) {
+      var g = new THREE.Group(); g.position.set(cx, 0, cz); scene.add(g);
+      var topT = 0.18;
+      var top = new THREE.Mesh(new THREE.BoxGeometry(W, topT, D), tableMat);
+      top.position.y = -topT / 2; top.castShadow = top.receiveShadow = true; g.add(top);
+      var apronW = W - 1.05, apronD = D - 1.05;
+      var apron = new THREE.Mesh(new THREE.BoxGeometry(apronW, 0.16, apronD), tableMat);
+      apron.position.y = -topT - 0.08; apron.castShadow = apron.receiveShadow = true; g.add(apron);
+      var legH = -topT - FLOOR_Y;
+      var legY = FLOOR_Y + legH / 2;
+      var ins = 0.44;
+      [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (c) {
+        var leg = new THREE.Mesh(new THREE.BoxGeometry(0.30, legH, 0.30), tableMat);
+        leg.position.set(c[0] * (W / 2 - ins), legY, c[1] * (D / 2 - ins));
+        leg.castShadow = leg.receiveShadow = true; g.add(leg);
+      });
+      [-1, 1].forEach(function (s) {
+        var barX = new THREE.Mesh(new THREE.BoxGeometry(apronW, 0.11, 0.11), tableMat);
+        barX.position.set(0, legY - legH * 0.27, s * (D / 2 - ins)); g.add(barX);
+        var barZ = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.11, apronD), tableMat);
+        barZ.position.set(s * (W / 2 - ins), legY - legH * 0.27, 0); g.add(barZ);
+      });
+      var tW = 0.028, tH = 0.014, ty = 0.008;
+      [-1, 1].forEach(function (s) {
+        var m1 = new THREE.Mesh(new THREE.BoxGeometry(W - 0.10, tH, tW), goldMat);
+        m1.position.set(0, ty, s * (D / 2 - 0.05)); g.add(m1);
+        var m2 = new THREE.Mesh(new THREE.BoxGeometry(tW, tH, D - 0.10), goldMat);
+        m2.position.set(s * (W / 2 - 0.05), ty, 0); g.add(m2);
+      });
+      var blob = new THREE.Mesh(
+        new THREE.PlaneGeometry(W + 3.2, D + 3.2),
+        new THREE.MeshBasicMaterial({ map: blobTex(), transparent: true, opacity: 0.80, depthWrite: false })
+      );
+      blob.rotation.x = -Math.PI / 2;
+      blob.position.set(0, FLOOR_Y + 0.004, 0);
+      g.add(blob);
+      return g;
+    }
+
+    function buildBoardOn(cx, cz, planeW, planeD, tex) {
+      var g = new THREE.Group(); g.position.set(cx, 0, cz); scene.add(g);
+      var slabW = planeW + 1.42, slabD = planeD + 1.42;
+      var slab = new THREE.Mesh(new THREE.BoxGeometry(slabW, 0.15, slabD), slabMat);
+      slab.position.y = 0.075; slab.castShadow = slab.receiveShadow = true; g.add(slab);
+
+      var inlayH = BOARD_Y - 0.15;
+      var inlay = new THREE.Mesh(new THREE.BoxGeometry(planeW, inlayH, planeD), inlayMat);
+      inlay.position.y = 0.15 + inlayH / 2; g.add(inlay);
+
+      var mat = new THREE.MeshPhysicalMaterial({
+        map: tex, metalness: 0.02, roughness: 0.52,
+        clearcoat: 0.22, clearcoatRoughness: 0.42, reflectivity: 0.22, envMapIntensity: 0.58
+      });
+      var plane = new THREE.Mesh(new THREE.PlaneGeometry(planeW, planeD), mat);
+      plane.rotation.x = -Math.PI / 2; plane.position.y = BOARD_Y; plane.receiveShadow = true; g.add(plane);
+
+      var fw = 0.36, fh = 0.22, fy = 0.15 + fh / 2;
+      var outerW = planeW + fw * 2;
+      function strip(w, d, x, z) {
+        var m = new THREE.Mesh(new THREE.BoxGeometry(w, fh, d), frameMat);
+        m.position.set(x, fy, z); m.castShadow = m.receiveShadow = true; g.add(m);
+      }
+      strip(outerW, fw, 0, planeD / 2 + fw / 2);
+      strip(outerW, fw, 0, -(planeD / 2 + fw / 2));
+      strip(fw, planeD, planeW / 2 + fw / 2, 0);
+      strip(fw, planeD, -(planeW / 2 + fw / 2), 0);
+
+      var trimY = 0.37 + 0.008, tw = 0.03;
+      function gtrim(w, d, x, z) {
+        var m = new THREE.Mesh(new THREE.BoxGeometry(w, 0.016, d), goldMat);
+        m.position.set(x, trimY, z); g.add(m);
+      }
+      gtrim(planeW, tw, 0, planeD / 2 + 0.02);
+      gtrim(planeW, tw, 0, -(planeD / 2 + 0.02));
+      gtrim(tw, planeD, planeW / 2 + 0.02, 0);
+      gtrim(tw, planeD, -(planeW / 2 + 0.02), 0);
+      [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(function (cn) {
+        var fin = new THREE.Mesh(new THREE.SphereGeometry(0.035, 14, 10), goldMat);
+        fin.position.set(cn[0] * (planeW / 2 + fw / 2), 0.39, cn[1] * (planeD / 2 + fw / 2));
+        g.add(fin);
+      });
+      return g;
+    }
+
+    function newTex(c) {
+      var t = new THREE.CanvasTexture(c);
+      t.colorSpace = THREE.SRGBColorSpace;
+      t.anisotropy = MAXANISO;
+      return t;
+    }
+
+    // ── BÀN CỜ TƯỚNG (bên trái) ──────────────────────────────────────────
+    var XQ_CX = -11.2, XQ_CZ = 0;
+    var xqCell = 0.50, xqPW = 4.92, xqPD = 5.42;
+    var xqGroup = (function () {
+      buildSideTable(XQ_CX, XQ_CZ, 7.05, 7.50);
+      var SX = 320, W = Math.round(xqPW * SX), H = Math.round(xqPD * SX);
+      var c = document.createElement('canvas'); c.width = W; c.height = H;
+      var g = c.getContext('2d');
+      g.drawImage(makeWoodCanvas(false, 1024, 0), 0, 0, W, H);
+      g.fillStyle = 'rgba(236,206,150,0.40)'; g.fillRect(0, 0, W, H);
+      var rg = g.createRadialGradient(W / 2, H / 2, 40, W / 2, H / 2, Math.max(W, H) * 0.62);
+      rg.addColorStop(0, 'rgba(255,242,208,0.18)'); rg.addColorStop(1, 'rgba(70,38,12,0.26)');
+      g.fillStyle = rg; g.fillRect(0, 0, W, H);
+      var kx = W / xqPW, kz = H / xqPD;
+      function PX(u) { return (u + xqPW / 2) * kx; }
+      function PZ(v) { return (v + xqPD / 2) * kz; }
+      var gx0 = -(8 * xqCell) / 2, gz0 = -(9 * xqCell) / 2;
+      function gx(i) { return PX(gx0 + i * xqCell); }
+      function gz(j) { return PZ(gz0 + j * xqCell); }
+      g.strokeStyle = '#2a190c'; g.lineCap = 'round';
+      g.lineWidth = 5;
+      for (var j = 0; j <= 9; j++) { g.beginPath(); g.moveTo(gx(0), gz(j)); g.lineTo(gx(8), gz(j)); g.stroke(); }
+      for (var i = 0; i <= 8; i++) {
+        g.beginPath();
+        if (i === 0 || i === 8) { g.moveTo(gx(i), gz(0)); g.lineTo(gx(i), gz(9)); }
+        else { g.moveTo(gx(i), gz(0)); g.lineTo(gx(i), gz(4)); g.moveTo(gx(i), gz(5)); g.lineTo(gx(i), gz(9)); }
+        g.stroke();
+      }
+      g.lineWidth = 4;
+      [[3, 0, 5, 2], [5, 0, 3, 2], [3, 7, 5, 9], [5, 7, 3, 9]].forEach(function (d) {
+        g.beginPath(); g.moveTo(gx(d[0]), gz(d[1])); g.lineTo(gx(d[2]), gz(d[3])); g.stroke();
+      });
+      g.lineWidth = 10;
+      g.strokeRect(gx(0), gz(0), gx(8) - gx(0), gz(9) - gz(0));
+      g.lineWidth = 5;
+      var m2 = 0.15 * kx;
+      g.strokeRect(gx(0) - m2, gz(0) - m2, (gx(8) - gx(0)) + m2 * 2, (gz(9) - gz(0)) + m2 * 2);
+      g.fillStyle = '#2a190c'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = '700 ' + Math.round(0.58 * xqCell * kx) + 'px "KaiTi","STKaiti","SimSun","Microsoft YaHei",serif';
+      var fz = gz(4) + (gz(5) - gz(4)) * 0.52;
+      ['楚', '河'].forEach(function (ch, k) { g.fillText(ch, PX(gx0 + (1.35 + k * 1.05) * xqCell), fz); });
+      ['漢', '界'].forEach(function (ch, k) { g.fillText(ch, PX(gx0 + (5.6 + k * 1.05) * xqCell), fz); });
+
+      var grp = buildBoardOn(XQ_CX, XQ_CZ, xqPW, xqPD, newTex(c));
+
+      // Quân cờ tướng = đĩa gỗ tiện 3D: thân Lathe vát cạnh, gờ nổi Torus, mặt chữ rời.
+      var discProfile = [
+        new THREE.Vector2(0.186, 0.0),
+        new THREE.Vector2(0.205, 0.006),
+        new THREE.Vector2(0.205, 0.058),
+        new THREE.Vector2(0.198, 0.072),
+        new THREE.Vector2(0.186, 0.076)
+      ];
+      var discGeo = new THREE.LatheGeometry(discProfile, 44);
+      var discTopGeo = new THREE.CircleGeometry(0.1855, 44);
+      var discRimGeo = new THREE.TorusGeometry(0.1915, 0.0075, 10, 44);
+      var sideMat = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, metalness: 0.04, roughness: 0.5, envMapIntensity: 0.5 });
+      var aoGeo = new THREE.CircleGeometry(0.232, 28);
+      var matCache = {};
+      function charMat(ch, red) {
+        var key = ch + (red ? 'r' : 'b');
+        if (matCache[key]) return matCache[key];
+        var cv = document.createElement('canvas'); cv.width = cv.height = 256;
+        var q = cv.getContext('2d');
+        var rg2 = q.createRadialGradient(128, 104, 8, 128, 128, 150);
+        rg2.addColorStop(0, '#fcf3da'); rg2.addColorStop(0.68, '#efdcb2'); rg2.addColorStop(1, '#d2b17c');
+        q.fillStyle = rg2; q.fillRect(0, 0, 256, 256);
+        var ink = red ? '#b01f1c' : '#1b1512';
+        q.strokeStyle = ink; q.lineWidth = 11;
+        q.beginPath(); q.arc(128, 128, 108, 0, Math.PI * 2); q.stroke();
+        q.lineWidth = 3.5;
+        q.beginPath(); q.arc(128, 128, 93, 0, Math.PI * 2); q.stroke();
+        q.fillStyle = ink; q.textAlign = 'center'; q.textBaseline = 'middle';
+        q.font = '700 132px "KaiTi","STKaiti","SimSun","Microsoft YaHei",serif';
+        q.fillText(ch, 128, 135);
+        var m = new THREE.MeshStandardMaterial({ map: newTex(cv), metalness: 0.02, roughness: 0.44, envMapIntensity: 0.62 });
+        matCache[key] = m;
+        return m;
+      }
+      function put(col, row, ch, red) {
+        var x = gx0 + col * xqCell, z = gz0 + row * xqCell;
+        var pg = new THREE.Group();
+        pg.position.set(x, BOARD_Y, z);
+        pg.rotation.y = (((col * 7 + row * 13) % 5) - 2) * 0.025;
+        var body = new THREE.Mesh(discGeo, sideMat);
+        body.castShadow = true; body.receiveShadow = true;
+        pg.add(body);
+        var rim = new THREE.Mesh(discRimGeo, sideMat);
+        rim.rotation.x = Math.PI / 2; rim.position.y = 0.0745; rim.castShadow = true;
+        pg.add(rim);
+        var face = new THREE.Mesh(discTopGeo, charMat(ch, red));
+        face.rotation.x = -Math.PI / 2; face.position.y = 0.0768; face.receiveShadow = true;
+        pg.add(face);
+        grp.add(pg);
+        var ao = new THREE.Mesh(aoGeo, aoMat);
+        ao.rotation.x = -Math.PI / 2; ao.position.set(x, BOARD_Y + 0.0012, z);
+        grp.add(ao);
+      }
+      var backB = ['車', '馬', '象', '士', '將', '士', '象', '馬', '車'];
+      var backR = ['車', '馬', '相', '仕', '帥', '仕', '相', '馬', '車'];
+      for (var ci = 0; ci < 9; ci++) { put(ci, 0, backB[ci], false); put(ci, 9, backR[ci], true); }
+      put(1, 2, '砲', false); put(7, 2, '砲', false);
+      put(1, 7, '炮', true); put(7, 7, '炮', true);
+      [0, 2, 4, 6, 8].forEach(function (cc) { put(cc, 3, '卒', false); put(cc, 6, '兵', true); });
+      grp.name = 'XiangqiBoard';
+      return grp;
+    })();
+
+    // ── BÀN CỜ VÂY (bên phải) ────────────────────────────────────────────
+    var GO_CX = 11.2, GO_CZ = 0;
+    var goCell = 0.24, goPW = 5.28;
+    var goGroup = (function () {
+      buildSideTable(GO_CX, GO_CZ, 7.40, 7.40);
+      var SX = 320, W = Math.round(goPW * SX);
+      var c = document.createElement('canvas'); c.width = c.height = W;
+      var g = c.getContext('2d');
+      g.drawImage(makeWoodCanvas(false, 1024, 0), 0, 0, W, W);
+      g.fillStyle = 'rgba(234,192,120,0.42)'; g.fillRect(0, 0, W, W);
+      var rg = g.createRadialGradient(W / 2, W / 2, 40, W / 2, W / 2, W * 0.62);
+      rg.addColorStop(0, 'rgba(255,244,214,0.18)'); rg.addColorStop(1, 'rgba(70,38,12,0.24)');
+      g.fillStyle = rg; g.fillRect(0, 0, W, W);
+      var k = W / goPW;
+      function GP(i) { return (0.48 + i * goCell) * k; }
+      g.strokeStyle = '#2b1a0b'; g.lineCap = 'square';
+      g.lineWidth = 4.4;
+      for (var i = 0; i <= 18; i++) {
+        g.beginPath(); g.moveTo(GP(i), GP(0)); g.lineTo(GP(i), GP(18)); g.stroke();
+        g.beginPath(); g.moveTo(GP(0), GP(i)); g.lineTo(GP(18), GP(i)); g.stroke();
+      }
+      g.lineWidth = 7.5;
+      g.strokeRect(GP(0), GP(0), GP(18) - GP(0), GP(18) - GP(0));
+      g.fillStyle = '#2b1a0b';
+      [[3, 3], [9, 3], [15, 3], [3, 9], [9, 9], [15, 9], [3, 15], [9, 15], [15, 15]].forEach(function (p) {
+        g.beginPath(); g.arc(GP(p[0]), GP(p[1]), 9, 0, Math.PI * 2); g.fill();
+      });
+
+      var grp = buildBoardOn(GO_CX, GO_CZ, goPW, goPW, newTex(c));
+
+      var stoneGeo = new THREE.SphereGeometry(0.108, 28, 18);
+      var blackMat = new THREE.MeshPhysicalMaterial({ color: 0x0d0e12, metalness: 0.08, roughness: 0.16, clearcoat: 0.9, clearcoatRoughness: 0.1, envMapIntensity: 1.05 });
+      var whiteMat = new THREE.MeshPhysicalMaterial({ color: 0xefeade, metalness: 0.0, roughness: 0.28, clearcoat: 0.55, clearcoatRoughness: 0.2, envMapIntensity: 0.85 });
+      var stAoGeo = new THREE.CircleGeometry(0.126, 22);
+      var goHalf = (18 * goCell) / 2;
+      function stone(col, row, black) {
+        var x = -goHalf + col * goCell, z = -goHalf + row * goCell;
+        var m = new THREE.Mesh(stoneGeo, black ? blackMat : whiteMat);
+        m.scale.set(1, 0.46, 1);
+        m.position.set(x, BOARD_Y + 0.108 * 0.46 * 0.88, z);
+        m.castShadow = true; m.receiveShadow = true;
+        grp.add(m);
+        var ao = new THREE.Mesh(stAoGeo, aoMat);
+        ao.rotation.x = -Math.PI / 2; ao.position.set(x, BOARD_Y + 0.0012, z);
+        grp.add(ao);
+      }
+      var goB = [[3, 3], [4, 5], [5, 4], [2, 7], [15, 15], [14, 13], [13, 14], [16, 11], [9, 3], [10, 4], [7, 9], [11, 10], [3, 15], [4, 14], [16, 16], [8, 12], [12, 6]];
+      var goW = [[4, 4], [3, 5], [15, 4], [16, 3], [15, 16], [16, 14], [8, 3], [7, 4], [10, 9], [9, 10], [8, 15], [9, 14], [3, 9], [4, 8], [16, 9], [12, 13], [6, 3]];
+      goB.forEach(function (p) { stone(p[0], p[1], true); });
+      goW.forEach(function (p) { stone(p[0], p[1], false); });
+      grp.name = 'GoBoard';
+      return grp;
+    })();
+
+    window.__sideBoards = { xiangqi: xqGroup, go: goGroup };
+    window.__sideBoardsInfo = {
+      xiangqi: { cx: XQ_CX, cz: XQ_CZ, pieces: 32, cell: xqCell, planeW: xqPW, planeD: xqPD },
+      go: { cx: GO_CX, cz: GO_CZ, stones: 34, cell: goCell, planeW: goPW }
+    };
   }
 
   function buildMotes() {
     try {
-      var N = 84, arr = new Float32Array(N * 3);
+      var N = 28, arr = new Float32Array(N * 3);
       moteVel = [];
       for (var i = 0; i < N; i++) {
         var a = Math.random() * Math.PI * 2, r = 1.2 + Math.random() * 6.0;
@@ -534,7 +1233,7 @@ var Scene3D = (function () {
       g.fillStyle = rg; g.fillRect(0, 0, 32, 32);
       var tex = new THREE.CanvasTexture(c);
       var mat = new THREE.PointsMaterial({
-        map: tex, color: 0xffe2b8, size: 0.034, transparent: true, opacity: 0.5,
+        map: tex, color: 0xffe2b8, size: 0.018, transparent: true, opacity: 0.22,
         blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true
       });
       motes = new THREE.Points(geo, mat);
@@ -552,16 +1251,19 @@ var Scene3D = (function () {
       s.t += dt;
       var pos = s.pts.geometry.attributes.position;
       for (var k = 0; k < s.vel.length; k++) {
-        s.vel[k].y -= 7.5 * dt;
-        pos.array[k * 3] += s.vel[k].x * dt;
-        pos.array[k * 3 + 1] += s.vel[k].y * dt;
-        pos.array[k * 3 + 2] += s.vel[k].z * dt;
+        var v = s.vel[k], j = k * 6;
+        v.y -= 5.2 * dt;
+        pos.array[j] += v.x * dt; pos.array[j + 1] += v.y * dt; pos.array[j + 2] += v.z * dt;
+        var spd = Math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z) || 1;
+        var tail = 0.035 + Math.min(0.035, spd * 0.012);
+        pos.array[j + 3] = pos.array[j] - v.x / spd * tail;
+        pos.array[j + 4] = pos.array[j + 1] - v.y / spd * tail;
+        pos.array[j + 5] = pos.array[j + 2] - v.z / spd * tail;
       }
       pos.needsUpdate = true;
       s.pts.material.opacity = Math.max(0, 1 - s.t / s.life);
       if (s.t >= s.life) {
-        scene.remove(s.pts);
-        s.pts.geometry.dispose(); s.pts.material.dispose();
+        s.active = false; s.pts.visible = false;
         sparks.splice(i, 1);
       }
     }
@@ -571,30 +1273,67 @@ var Scene3D = (function () {
       r.t += dt;
       var p = r.t / r.life;
       var sc = 1 + p * 3.2;
-      r.mesh.scale.set(sc, sc, sc);
+      r.mesh.scale.set(sc, sc, 1);
       r.mesh.material.opacity = Math.max(0, 0.9 * (1 - p));
-      r.mesh.lookAt(camera.position);
       if (r.t >= r.life) {
         scene.remove(r.mesh);
         r.mesh.geometry.dispose(); r.mesh.material.dispose();
         rings.splice(j, 1);
       }
     }
-    // vệt chém
+    // vệt chém 3 lớp quét
     for (var si = slashes.length - 1; si >= 0; si--) {
       var sl = slashes[si];
       sl.t += dt;
       var sp2 = Math.min(1, sl.t / sl.life);
-      sl.mesh.material.opacity = Math.max(0, 0.95 * (1 - sp2));
+      for (var li2 = 0; li2 < sl.layers.length; li2++) sl.layers[li2].m.opacity = Math.max(0, sl.layers[li2].base * (1 - sp2));
       var ss = 0.72 + sp2 * 0.55;
-      sl.mesh.scale.set(ss, ss, ss);
-      sl.mesh.rotation.z = -0.45 + sp2 * 0.9;
+      sl.grp.scale.set(ss, ss, 1);
+      sl.grp.rotation.z = -0.45 + sp2 * 0.9;
       if (sl.t >= sl.life) {
-        scene.remove(sl.mesh);
-        sl.mesh.geometry.dispose(); sl.mesh.material.dispose();
+        sl.active = false; sl.grp.visible = false;
         slashes.splice(si, 1);
       }
     }
+    // mảnh vỡ văng
+    for (var di = shards.length - 1; di >= 0; di--) {
+      var sh2 = shards[di];
+      sh2.t += dt;
+      sh2.vel.y -= 6.5 * dt;
+      sh2.mesh.position.addScaledVector(sh2.vel, dt);
+      if (sh2.mesh.position.y < BOARD_Y + 0.012) { sh2.mesh.position.y = BOARD_Y + 0.012; sh2.vel.y *= -0.35; sh2.vel.x *= 0.7; sh2.vel.z *= 0.7; }
+      sh2.mesh.rotation.x += sh2.spin.x * dt; sh2.mesh.rotation.y += sh2.spin.y * dt; sh2.mesh.rotation.z += sh2.spin.z * dt;
+      sh2.mesh.material.opacity = Math.max(0, 0.95 * (1 - sh2.t / sh2.life));
+      if (sh2.t >= sh2.life) { sh2.active = false; sh2.mesh.visible = false; shards.splice(di, 1); }
+    }
+    // bụi đất nảy lên
+    for (var dui = dusts.length - 1; dui >= 0; dui--) {
+      var du = dusts[dui];
+      du.t += dt;
+      var dp3 = Math.min(1, du.t / du.life);
+      var dsc = 0.3 + dp3 * 0.85;
+      du.spr.scale.set(dsc, dsc, 1);
+      du.spr.material.opacity = 0.42 * (1 - dp3);
+      if (du.t >= du.life) { du.active = false; du.spr.visible = false; dusts.splice(dui, 1); }
+    }
+    // tàn hồn bay lên
+    for (var soi = souls.length - 1; soi >= 0; soi--) {
+      var so = souls[soi];
+      so.t += dt;
+      var spos = so.pts.geometry.attributes.position;
+      var stt = performance.now() * 0.001;
+      for (var sk = 0; sk < so.vel.length; sk++) {
+        var sj = sk * 3;
+        spos.array[sj] += (so.vel[sk].x + Math.sin(stt * 2.2 + so.ph[sk]) * 0.05) * dt;
+        spos.array[sj + 1] += so.vel[sk].y * dt;
+        spos.array[sj + 2] += (so.vel[sk].z + Math.cos(stt * 1.9 + so.ph[sk]) * 0.05) * dt;
+      }
+      spos.needsUpdate = true;
+      so.pts.material.opacity = Math.max(0, 0.85 * (1 - so.t / so.life));
+      if (so.t >= so.life) { so.active = false; so.pts.visible = false; souls.splice(soi, 1); }
+    }
+    updateHands(dt);
+    updateWeaponTrail(dt);
     // bụi sáng lơ lửng
     if (motes) {
       var mp = motes.geometry.attributes.position;
@@ -606,7 +1345,7 @@ var Scene3D = (function () {
         mm[mi * 3 + 2] = moteVel[mi].z0 + Math.cos(tt * 0.28 + moteVel[mi].ph) * 0.18;
       }
       mp.needsUpdate = true;
-      motes.material.opacity = 0.42 + Math.sin(tt * 0.9) * 0.08;
+      motes.material.opacity = 0.18 + Math.sin(tt * 0.9) * 0.035;
     }
     // đèn chớp
     if (flashLight && flashLight.intensity > 0)
@@ -739,10 +1478,10 @@ var Scene3D = (function () {
       var el = document.getElementById('fatal3d');
       if (el) el.remove();
     });
-    var _dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
+    var _dpr = Math.max(0.5, Math.min(window.devicePixelRatio || 1, 2));   // tôn trọng zoom <100%: backing store = đúng pixel vật lý, không bị nội suy
     renderer.setPixelRatio(_dpr);
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;   // PCF thường nhẹ hơn PCFSoft với map 4096, cạnh vẫn nét
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.0;   // preset tune: avg~90, clip<1%
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -751,12 +1490,16 @@ var Scene3D = (function () {
     scene = new THREE.Scene();
     scene.background = makeBackgroundTexture();
     scene.fog = new THREE.Fog(0x14161a, 30, 95);   // xa hơn: hết phủ sương khi zoom ra
+    var backdrop = new THREE.Mesh(new THREE.CylinderGeometry(32, 32, 14, 48, 1, true), new THREE.MeshBasicMaterial({ map: makeBackdropTexture(), side: THREE.BackSide }));
+    backdrop.material.fog = false;
+    backdrop.position.y = 5.5;
+    scene.add(backdrop);
 
     camera = new THREE.PerspectiveCamera(42, 1, 0.1, 120);
     raycaster = new THREE.Raycaster();
 
     // ánh sáng
-    hemi = new THREE.HemisphereLight(0xbfd0e8, 0x35291e, 0.42);
+    hemi = new THREE.HemisphereLight(0xbfd0e8, 0x35291e, 0.52);
     scene.add(hemi);
 
     keyLight = new THREE.DirectionalLight(0xfff0d8, 1.95);
@@ -764,15 +1507,15 @@ var Scene3D = (function () {
     keyLight.castShadow = true;
     var sm = Math.min(window.innerWidth, window.innerHeight) < 720 ? 2048 : 4096;
     keyLight.shadow.mapSize.set(sm, sm);
-    keyLight.shadow.camera.left = -7; keyLight.shadow.camera.right = 7;
-    keyLight.shadow.camera.top = 7; keyLight.shadow.camera.bottom = -7;
+    keyLight.shadow.camera.left = -8; keyLight.shadow.camera.right = 8;
+    keyLight.shadow.camera.top = 12; keyLight.shadow.camera.bottom = -12;
     keyLight.shadow.camera.near = 2; keyLight.shadow.camera.far = 30;
     keyLight.shadow.bias = -0.0002;
     keyLight.shadow.normalBias = 0.015;
     keyLight.shadow.radius = 3;
     scene.add(keyLight); scene.add(keyLight.target);
 
-    fillLight = new THREE.DirectionalLight(0xa9c6ff, 0.42);
+    fillLight = new THREE.DirectionalLight(0xa9c6ff, 0.55);
     fillLight.position.set(7, 5, -6);
     scene.add(fillLight);
 
@@ -825,6 +1568,9 @@ var Scene3D = (function () {
     buildBoard();
     buildHighlights();
     buildMotes();
+    ensureHand('w'); ensureHand('b');
+    loadStageModels();
+    buildSideBoards();
     resize();
     return true;
   }
@@ -832,7 +1578,7 @@ var Scene3D = (function () {
   function resize() {
     if (!renderer) return;
     var w = window.innerWidth, h = window.innerHeight;
-    renderer.setPixelRatio(Math.max(1, Math.min(window.devicePixelRatio || 1, 2)));
+    renderer.setPixelRatio(Math.max(0.5, Math.min(window.devicePixelRatio || 1, 2)));
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
@@ -864,7 +1610,7 @@ var Scene3D = (function () {
     pickSquare: pickSquare, project: project, projectSquare: projectSquare,
     setLastMove: setLastMove, setSelection: setSelection, setHover: setHover,
     setCheck: setCheck, setLegalMoves: setLegalMoves,
-    spark: spark, ringFx: ringFx, slashFx: slashFx, flash: flash, shake: shake,
+    spark: spark, ringFx: ringFx, slashFx: slashFx, flash: flash, shake: shake, soulBurst: soulBurst, debrisBurst: debrisBurst, dustBurst: dustBurst, weaponTrailStart: weaponTrailStart, weaponTrailEnd: weaponTrailEnd, handSet: handSet, handRetire: handRetire, setClockFaces: setClockFaces,
     contactShadow: contactShadow,
     cineCapture: cineCapture, cancelCine: cancelCine,
     get cineActive() { return cine.on; },

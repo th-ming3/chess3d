@@ -1,6 +1,6 @@
 /* =====================================================================
    llm-battle.js — ĐẤU MODEL: 2 model ngôn ngữ thật (OpenAI-compatible)
-   chiến nhau qua API. Khoá API + model điền trong panel; mọi nước đi đều
+   chiến nhau qua API. URL/key preset ở server local; panel chỉ chọn provider/model; mọi nước đi đều
    được engine cục bộ kiểm tra (sai → hỏi lại tối đa 3 lần → máy dự phòng).
 ===================================================================== */
 var LLMBattle = (function () {
@@ -9,15 +9,10 @@ var LLMBattle = (function () {
   var LS_KEY = 'chess3d.llm.v1';
 
   var PROVIDERS = {
-    openrouter: {
-      label: 'OpenRouter — nhiều nhà cung cấp',
-      url: 'https://openrouter.ai/api/v1/chat/completions',
-      models: ['openai/gpt-4o-mini', 'openai/gpt-4.1-mini', 'openai/gpt-4.1', 'anthropic/claude-3.5-haiku', 'anthropic/claude-sonnet-4', 'google/gemini-2.0-flash', 'google/gemini-2.5-flash', 'deepseek/deepseek-chat-v3-0324', 'deepseek/deepseek-r1', 'qwen/qwen-2.5-72b-instruct', 'qwen/qwen3-235b-a22b', 'x-ai/grok-3-mini', 'moonshotai/kimi-k2']
-    },
     nvidia: {
       label: 'NVIDIA NIM — key free tại build.nvidia.com',
       url: 'https://integrate.api.nvidia.com/v1/chat/completions',
-      models: ['nvidia/llama-3.1-nemotron-70b-instruct', 'google/gemma-2-27b-it', 'microsoft/phi-4', 'deepseek-ai/deepseek-r1', 'deepseek-ai/deepseek-v3.1', 'qwen/qwen3-235b-a22b', 'openai/gpt-oss-120b', 'moonshotai/kimi-k2-instruct', 'nvidia/nemotron-nano-9b-v2']
+      models: ["nvidia/nemotron-3-nano-omni-30b-a3b-reasoning","nvidia/nemotron-3.5-lightning-30b-a3b","nvidia/nemotron-3.5-super-vl-120b-a12b","thinkingmachines/inkling-2-mini","z-ai/glm-5.3-flash","qwen/qwen4-35b-a3b","moonshotai/kimi-k3.1-pro","thinkingmachines/inkling-2-small","stepfun-ai/step-5-preview"]
     },
     openai: {
       label: 'OpenAI',
@@ -27,7 +22,7 @@ var LLMBattle = (function () {
     gemini: {
       label: 'Google Gemini — OpenAI-compatible',
       url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
-      models: ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-2.0-flash', 'gemini-1.5-flash']
+      models: ["gemini-3.1-flash-lite","gemini-3.1-flash-lite-preview","gemini-3.5-transcribe","gemini-3.5-flash-lite"]
     },
     deepseek: {
       label: 'DeepSeek — API chính thức',
@@ -37,25 +32,37 @@ var LLMBattle = (function () {
     groq: {
       label: 'Groq — key free tại console.groq.com',
       url: 'https://api.groq.com/openai/v1/chat/completions',
-      models: ['llama-3.3-70b-versatile', 'deepseek-r1-distill-llama-70b', 'qwen-qwq-32b', 'llama-3.1-8b-instant']
+      models: ["openai/gpt-oss-120b","qwen/qwen3.8-27b"]
     },
     xai: {
       label: 'xAI Grok',
       url: 'https://api.x.ai/v1/chat/completions',
       models: ['grok-3-mini', 'grok-3', 'grok-4']
     },
+    agnes: { label: 'Agnes AI — key sẵn trong kho', url: 'https://apihub.agnes-ai.com/v1/chat/completions', models: ["agnes-3.0-flash","agnes-2.5-flash"] },
+    freepi: { label: 'Freepi — key sẵn trong kho', url: 'https://inference.freepi.ai/v1/chat/completions', models: ["deepseek-v4.1-flash"] },
+    kiosapi: { label: 'KiosAPI — key sẵn trong kho', url: 'https://kiosapi.com/v1/chat/completions', models: ["nemotron-3-nano-omni-30b-a3b-reasoning","deepseek-v4.1-flash-free","nemotron-3.5-super-vl","agnes-3.0-flash","inkling-2-mini-free","glm-5.3-flash-free","solar-mini-4-5-free","nemotron-3.5-lightning","deepseek-v4.1-flash-1214-free","agnes-2.5-flash","qwen4-35b-a3b-free"] },
+    rexihub: { label: 'REXI-hub — cổng tự dựng', url: 'https://rexihub.dpdns.org/v1/chat/completions', models: ["agnes-3.0-flash","agnes-2.5-flash","claude-opus-5.5","claude-sonnet-5.5","claude-sonnet-5","gpt-6.1-terra","gpt-6.2-astra"] },
+    beeknoee: { label: 'Beeknoee — key sẵn trong kho', url: 'https://platform.beeknoee.com/v1/chat/completions', models: ["glm-4.5-flash"] },
+    kilo: { label: 'Kilo AI Gateway — free không key', url: 'https://ai-gateway.kilo.ai/api/v1/chat/completions', models: ["kilo-auto/free","prime-intellect/intellect-4:free","upstage/solar-mini-4-5-free","liquid/lfm-3-1.7b:free","nvidia/nemotron-3.5-super-vl:free","nvidia/nemotron-3.5-lightning:free","nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free","openrouter/free","recursive/flint-v1.1:free","~recursive/flint-latest:free"] },
     custom: { label: 'URL tuỳ chỉnh (OpenAI-compatible)', url: '', models: [] }
   };
 
-  var cfg = { prov: 'openrouter', key: '', url: '', modelW: 'openai/gpt-4o-mini', modelB: 'anthropic/claude-3.5-haiku', hint: true };
+  var cfg = { prov: 'groq', provW: 'groq', provB: 'gemini', key: '', url: '', modelW: 'openai/gpt-oss-120b', modelB: 'gemini-3.1-flash-lite', hint: true };
   var running = false, pendingSteps = 0;
   var proxyOK = false;
+  var presetHasKey = {};   // server local báo provider nào đã có key preset (chỉ true/false, không lộ key)
   var el = {};
 
   function load() {
     try {
       var s = JSON.parse(localStorage.getItem(LS_KEY) || '{}');
       for (var k in cfg) if (s[k] !== undefined) cfg[k] = s[k];
+      if (!PROVIDERS[cfg.prov] || cfg.prov === 'custom') cfg.prov = 'gemini';
+      cfg.provW = (cfg.provW && PROVIDERS[cfg.provW]) ? cfg.provW : cfg.prov;
+      cfg.provB = (cfg.provB && PROVIDERS[cfg.provB]) ? cfg.provB : cfg.prov;
+      if (PROVIDERS[cfg.provW] && PROVIDERS[cfg.provW].models.indexOf(cfg.modelW) < 0) cfg.modelW = PROVIDERS[cfg.provW].models[0] || cfg.modelW;
+      if (PROVIDERS[cfg.provB] && PROVIDERS[cfg.provB].models.indexOf(cfg.modelB) < 0) cfg.modelB = PROVIDERS[cfg.provB].models[0] || cfg.modelB;   // panel chỉ hiện provider preset
     } catch (e) { }
   }
   function save() { try { localStorage.setItem(LS_KEY, JSON.stringify(cfg)); } catch (e) { } }
@@ -65,6 +72,7 @@ var LLMBattle = (function () {
     if (location.protocol === 'file:') { proxyOK = false; return; }
     fetch('__llmping', { cache: 'no-store' }).then(function (r) { return r.text(); }).then(function (t) {
       proxyOK = (t === 'pong');
+      if (proxyOK) return fetch('__llmconfig', { cache: 'no-store' }).then(function (r2) { return r2.json(); }).then(function (j) { presetHasKey = (j && j.providers) || {}; refreshProviderOptions(); }).catch(function () { presetHasKey = {}; });
     }).catch(function () { proxyOK = false; });
   }
 
@@ -96,8 +104,9 @@ var LLMBattle = (function () {
   var MAX_TOKENS = 4096;
 
   function callLLM(messages, opts) {
-    var prov = PROVIDERS[cfg.prov] || PROVIDERS.openrouter;
-    var url = cfg.prov === 'custom' ? (cfg.url || '') : prov.url;
+    var provId = opts.provider || cfg.prov || 'openrouter';
+    var prov = PROVIDERS[provId] || PROVIDERS.openrouter;
+    var url = provId === 'custom' ? (cfg.url || '') : prov.url;
     if (!url) return Promise.reject(new Error('Chưa có URL API'));
     var payload = { model: opts.model, messages: messages, stream: false };
     if (!opts.minimal) {
@@ -106,10 +115,26 @@ var LLMBattle = (function () {
     }
     var body = JSON.stringify(payload);
     var headers = { 'Authorization': 'Bearer ' + cfg.key };
-    if (cfg.prov === 'openrouter') { headers['HTTP-Referer'] = location.origin; headers['X-Title'] = 'Co Vua 3D'; }
+    if (provId === 'openrouter') { headers['HTTP-Referer'] = location.origin; headers['X-Title'] = 'Co Vua 3D'; }
     // o-series / một số model từ chối temperature hoặc max_tokens → gọi lại không kèm tham số đó
     function needMinimal(text) {
       return !opts.minimal && /temperature|max_tokens|max_completion_tokens|unsupported/i.test(String(text || ''));
+    }
+    function viaProxy(proxyBody) {
+      return fetch('__llm', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(proxyBody)
+      }).then(function (r) { return r.json(); }).then(function (j2) {
+        if (j2.error) throw new Error('Proxy: ' + j2.error);
+        if (j2.status >= 400) {
+          if (j2.status === 400 && needMinimal(j2.text)) return callLLM(messages, { model: opts.model, provider: provId, minimal: true });
+          throw mkErr(j2.status, j2.text);
+        }
+        return parseContent(j2.text);
+      });
+    }
+    if (proxyOK && provId !== 'custom' && presetHasKey[provId] && presetHasKey[provId].hasKey) {
+      return viaProxy({ provider: provId, headers: headers, body: body });
     }
     return fetch(url, {
       method: 'POST',
@@ -118,25 +143,14 @@ var LLMBattle = (function () {
     }).then(function (r) {
       return r.text().then(function (text) {
         if (!r.ok) {
-          if (r.status === 400 && needMinimal(text)) return callLLM(messages, { model: opts.model, minimal: true });
+          if (r.status === 400 && needMinimal(text)) return callLLM(messages, { model: opts.model, provider: provId, minimal: true });
           throw mkErr(r.status, text);
         }
         return parseContent(text);
       });
     }, function (netErr) {
-      // lỗi mạng/CORS → thử proxy cùng origin (server.js)
       if (!proxyOK) return Promise.reject(netErr instanceof TypeError ? new Error('Không gọi được API (mạng/CORS)') : netErr);
-      return fetch('__llm', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: url, headers: headers, body: body })
-      }).then(function (r) { return r.json(); }).then(function (j2) {
-        if (j2.error) throw new Error('Proxy: ' + j2.error);
-        if (j2.status >= 400) {
-          if (j2.status === 400 && needMinimal(j2.text)) return callLLM(messages, { model: opts.model, minimal: true });
-          throw mkErr(j2.status, j2.text);
-        }
-        return parseContent(j2.text);
-      });
+      return viaProxy({ url: url, headers: headers, body: body });
     });
   }
 
@@ -294,6 +308,7 @@ var LLMBattle = (function () {
     var turn = state.turn;
     var sideName = turn === 'w' ? 'TRẮNG' : 'ĐEN';
     var model = (turn === 'w' ? cfg.modelW : cfg.modelB) || defaultModel();
+    var provSide = (turn === 'w' ? (cfg.provW || cfg.prov) : (cfg.provB || cfg.prov)) || 'openrouter';
     var list;
     try { list = buildLegalList(state); } catch (e) { return Promise.resolve(null); }
     if (!list.length) return Promise.resolve(null);
@@ -320,7 +335,7 @@ var LLMBattle = (function () {
       if (cont === 0) msgs = buildMessages(state, list, hist, turn, lastBad, hintMove);
       var label = model + ' (' + sideName + ')' + (n ? ' · lần ' + (n + 1) + '/3' : '') + (cont ? ' · suy nghĩ tiếp ' + cont + '/2' : '');
       startThink(label);
-      return callLLM(msgs, { model: model, temperature: n === 0 ? 0.25 : 0.1, maxTokens: MAX_TOKENS }).then(function (res) {
+      return callLLM(msgs, { model: model, provider: provSide, temperature: n === 0 ? 0.25 : 0.1, maxTokens: MAX_TOKENS }).then(function (res) {
         var tok = totTok + (res.tokens || 0);
         // Hết token giữa chừng → cho model nói tiếp thay vì bỏ (suy nghĩ lâu hơn, chốt được nước đi)
         if (res.finish === 'length' && cont < 2) {
@@ -389,13 +404,48 @@ var LLMBattle = (function () {
     el.analysis.textContent = '[' + model + ']\n' + s;
   }
 
-  function fillModels() {
-    var p = PROVIDERS[cfg.prov] || PROVIDERS.openrouter;
-    var opts = (p.models || []).map(function (m) { return '<option value="' + m + '"></option>'; }).join('');
-    if (el.dlW) el.dlW.innerHTML = opts;
-    if (el.dlB) el.dlB.innerHTML = opts;
-    if (el.urlRow) el.urlRow.classList.toggle('hidden', cfg.prov !== 'custom');
+  function availableProviders() {
+    var hasAny = false;
+    for (var hk in presetHasKey) if (presetHasKey[hk] && presetHasKey[hk].hasKey) { hasAny = true; break; }
+    var out = [];
+    for (var pk in PROVIDERS) {
+      if (pk === 'custom') continue;
+      if (hasAny && !(presetHasKey[pk] && presetHasKey[pk].hasKey)) continue;
+      out.push(pk);
+    }
+    return out;
   }
+  function encodeSide(pid, model) { return pid + '|' + model; }
+  function parseSide(value, fallbackProv, fallbackModel) {
+    var s = String(value || '');
+    var ix = s.indexOf('|');
+    if (ix > 0) return { prov: s.slice(0, ix), model: s.slice(ix + 1) };
+    return { prov: fallbackProv || cfg.prov || 'openrouter', model: s || fallbackModel || '' };
+  }
+  function sideOptions(prov, model) {
+    var html = '';
+    var avail = availableProviders();
+    var found = false;
+    for (var ai = 0; ai < avail.length; ai++) {
+      var pk = avail[ai];
+      var p = PROVIDERS[pk];
+      html += '<optgroup label="' + p.label + '">';
+      (p.models || []).forEach(function (m) {
+        var sel = (pk === prov && m === model) ? ' selected' : '';
+        if (sel) found = true;
+        html += '<option value="' + encodeSide(pk, m) + '"' + sel + '>' + m + '</option>';
+      });
+      html += '</optgroup>';
+    }
+    if (!found && model) html = '<option value="' + encodeSide(prov, model) + '" selected>' + model + '</option>' + html;
+    return html;
+  }
+  function fillModels() {
+    if (el.W) { el.W.innerHTML = sideOptions(cfg.provW || cfg.prov, cfg.modelW); var pw = parseSide(el.W.value, cfg.provW, cfg.modelW); cfg.provW = pw.prov; cfg.modelW = pw.model; }
+    if (el.B) { el.B.innerHTML = sideOptions(cfg.provB || cfg.prov, cfg.modelB); var pb = parseSide(el.B.value, cfg.provB, cfg.modelB); cfg.provB = pb.prov; cfg.modelB = pb.model; }
+  }
+  function refreshProviderOptions() { fillModels(); }
+
 
   function updButtons() {
     if (!el.start) return;
@@ -403,21 +453,21 @@ var LLMBattle = (function () {
   }
 
   function validCfg() {
-    if (!cfg.key) { setStatus('err', 'Cần điền Khoá API ở ô trên rồi mới cho đấu.'); if (el.key) setTimeout(function () { el.key.focus(); }, 50); return false; }
-    if (!el.W.value.trim() || !el.B.value.trim()) { setStatus('err', 'Cần điền tên model cho cả Trắng và Đen.'); return false; }
-    if (cfg.prov === 'custom' && !/^https?:\/\//.test(cfg.url)) { setStatus('err', 'URL tuỳ chỉnh không hợp lệ.'); return false; }
+    function sideOK(pid) {
+      if (pid === 'custom') return !!cfg.key && /^https?:\/\//.test(cfg.url);
+      return proxyOK ? ((presetHasKey[pid] && presetHasKey[pid].hasKey) || !!cfg.key) : !!cfg.key;
+    }
+    var pW = cfg.provW || cfg.prov, pB = cfg.provB || cfg.prov;
+    if (!sideOK(pW) || !sideOK(pB)) { setStatus('err', 'Model này chưa nối được backend. Hãy mở game qua http://127.0.0.1:8765 và chọn model trong danh sách.'); return false; }
+    if (!cfg.modelW || !cfg.modelB || !el.W.value || !el.B.value) { setStatus('err', 'Cần chọn model cho cả Trắng và Đen.'); return false; }
     return true;
   }
 
   function syncInputs() {
-    if (!el.prov) return;
-    el.prov.value = cfg.prov;
-    el.url.value = cfg.url;
-    el.key.value = cfg.key;
-    el.W.value = cfg.modelW;
-    el.B.value = cfg.modelB;
     if (el.hint) el.hint.checked = cfg.hint !== false;
     fillModels();
+    if (el.W) el.W.value = encodeSide(cfg.provW || cfg.prov, cfg.modelW);
+    if (el.B) el.B.value = encodeSide(cfg.provB || cfg.prov, cfg.modelB);
   }
 
   function renderPanel() {
@@ -436,15 +486,9 @@ var LLMBattle = (function () {
     card.innerHTML =
       '<div class="llm-head" id="llmHead"><span class="label">Đấu model — hai AI thực</span><span id="llmChev">▾</span></div>' +
       '<div class="llm-body" id="llmBody">' +
-      '<div class="llm-row"><select id="llmProv" class="llm-in"></select></div>' +
-      '<div class="llm-row hidden" id="llmUrlRow"><input id="llmUrl" class="llm-in" type="text" placeholder="https://.../chat/completions" autocomplete="off"></div>' +
-      '<div class="llm-row keyrow">' +
-      '<input id="llmKey" class="llm-in" type="password" placeholder="Khoá API" autocomplete="off" spellcheck="false">' +
-      '<button id="llmEye" class="llm-eye" type="button" aria-label="Hiện khoá API">Hiện</button>' +
-      '</div>' +
       '<div class="llm-row2">' +
-      '<div class="llm-col"><div class="mini">Model Trắng</div><input id="llmW" class="llm-in" list="llmModelsW" placeholder="tên model" autocomplete="off"><datalist id="llmModelsW"></datalist></div>' +
-      '<div class="llm-col"><div class="mini">Model Đen</div><input id="llmB" class="llm-in" list="llmModelsB" placeholder="tên model" autocomplete="off"><datalist id="llmModelsB"></datalist></div>' +
+      '<div class="llm-col"><div class="mini">Model Trắng</div><select id="llmW" class="llm-in"></select></div>' +
+      '<div class="llm-col"><div class="mini">Model Đen</div><select id="llmB" class="llm-in"></select></div>' +
       '</div>' +
 
       '<div class="llm-row" style="display:flex;align-items:center;gap:8px"><input id="llmHint" type="checkbox" checked><label for="llmHint" class="mini" style="cursor:pointer">Trợ lý engine: gợi ý nước mạnh nhất cho model (chơi mạnh hơn)</label></div>' +
@@ -453,10 +497,8 @@ var LLMBattle = (function () {
       '<button id="llmStep" type="button">1 nước</button>' +
       '<button id="llmReset" type="button">Ván mới</button>' +
       '</div>' +
-      '<div id="llmStatus" class="llm-status">Điền Khoá API + 2 model, rồi bấm Cho đấu. (Khoá chỉ lưu trong trình duyệt này.)</div>' +
-      '<details class="llm-think" id="llmThinkBox" style="margin-top:6px"><summary style="cursor:pointer;font-size:12px;opacity:.85">Phân tích gần nhất của model</summary><pre id="llmAnalysis" style="white-space:pre-wrap;max-height:180px;overflow:auto;font-size:11px;opacity:.85;margin:6px 0 0"></pre></details>' +
-      '<div class="llm-note">Model được suy nghĩ thoải mái, không giới hạn thời gian và không có độ trễ chờ giả (tự nối tiếp nếu hết token). Mọi nước đi được engine kiểm tra hợp lệ; trả lời sai sẽ được hỏi lại, nếu lỗi API mới chuyển máy dự phòng.</div>' +
-      '</div>';
+      '<div id="llmStatus" class="llm-status">Chọn model cho Trắng và Đen rồi bấm Cho đấu.</div>' +
+'</div>';
     var modeCard = seg.closest('.card');
     if (modeCard && modeCard.nextSibling) panel.insertBefore(card, modeCard.nextSibling);
     else panel.appendChild(card);
@@ -464,10 +506,10 @@ var LLMBattle = (function () {
     el.chev = document.getElementById('llmChev');
     el.body = document.getElementById('llmBody');
     el.prov = document.getElementById('llmProv');
-    el.url = document.getElementById('llmUrl');
-    el.urlRow = document.getElementById('llmUrlRow');
-    el.key = document.getElementById('llmKey');
-    el.eye = document.getElementById('llmEye');
+    el.url = null;
+    el.urlRow = null;
+    el.key = null;
+    el.eye = null;
     el.W = document.getElementById('llmW');
     el.B = document.getElementById('llmB');
     el.dlW = document.getElementById('llmModelsW');
@@ -478,9 +520,6 @@ var LLMBattle = (function () {
     el.status = document.getElementById('llmStatus');
     el.hint = document.getElementById('llmHint');
     el.analysis = document.getElementById('llmAnalysis');
-    var ph = '';
-    for (var k in PROVIDERS) ph += '<option value="' + k + '">' + PROVIDERS[k].label + '</option>';
-    el.prov.innerHTML = ph;
     load();
     syncInputs();
     detectProxy();
@@ -489,25 +528,14 @@ var LLMBattle = (function () {
       el.chev.textContent = '▾';
       setTimeout(function () {
         card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        if (!cfg.key && el.key) el.key.focus();
       }, 80);
     });
     el.head.addEventListener('click', function () {
       var hid = el.body.classList.toggle('hidden');
       el.chev.textContent = hid ? '▸' : '▾';
     });
-    el.prov.addEventListener('change', function () { cfg.prov = el.prov.value; save(); fillModels(); });
-    el.url.addEventListener('change', function () { cfg.url = el.url.value.trim(); save(); });
-    el.key.addEventListener('change', function () { cfg.key = el.key.value.trim(); save(); });
-    el.key.addEventListener('input', function () { cfg.key = el.key.value.trim(); });
-    el.eye.addEventListener('click', function () {
-      var show = el.key.type === 'password';
-      el.key.type = show ? 'text' : 'password';
-      el.eye.setAttribute('aria-label', show ? 'Ẩn khoá API' : 'Hiện khoá API');
-      el.eye.textContent = show ? 'Ẩn' : 'Hiện';
-    });
-    el.W.addEventListener('change', function () { cfg.modelW = el.W.value.trim(); save(); });
-    el.B.addEventListener('change', function () { cfg.modelB = el.B.value.trim(); save(); });
+    el.W.addEventListener('change', function () { var sw = parseSide(el.W.value, cfg.provW, cfg.modelW); cfg.provW = sw.prov; cfg.modelW = sw.model; save(); });
+    el.B.addEventListener('change', function () { var sb = parseSide(el.B.value, cfg.provB, cfg.modelB); cfg.provB = sb.prov; cfg.modelB = sb.model; save(); });
     el.hint.addEventListener('change', function () { cfg.hint = el.hint.checked; save(); });
     el.start.addEventListener('click', function () { if (window.AudioFX) { AudioFX.ui(); AudioFX.resume(); } if (running) pause(); else start(); });
     el.step.addEventListener('click', function () { if (window.AudioFX) AudioFX.ui(); step(); });
@@ -528,7 +556,7 @@ var LLMBattle = (function () {
 
   function start() {
     if (!validCfg()) return;
-    cfg.modelW = el.W.value.trim(); cfg.modelB = el.B.value.trim(); save();
+    var sw2 = parseSide(el.W.value, cfg.provW, cfg.modelW); cfg.provW = sw2.prov; cfg.modelW = sw2.model; var sb2 = parseSide(el.B.value, cfg.provB, cfg.modelB); cfg.provB = sb2.prov; cfg.modelB = sb2.model; save();
     running = true; pendingSteps = 0;
     gotoLLMMode();
     var g = G();
@@ -544,7 +572,7 @@ var LLMBattle = (function () {
   }
   function step() {
     if (!validCfg()) return;
-    cfg.modelW = el.W.value.trim(); cfg.modelB = el.B.value.trim(); save();
+    var sw2 = parseSide(el.W.value, cfg.provW, cfg.modelW); cfg.provW = sw2.prov; cfg.modelW = sw2.model; var sb2 = parseSide(el.B.value, cfg.provB, cfg.modelB); cfg.provB = sb2.prov; cfg.modelB = sb2.model; save();
     running = false; pendingSteps = 1;
     var g = G();
     if (!g) return;
@@ -579,10 +607,11 @@ var LLMBattle = (function () {
     delayMs: function () { return 0; },   // không còn độ trễ chờ giả — model gọi ngay
     pickMove: pickMove,
     onGameEnd: function () { running = false; pendingSteps = 0; stopThink(); updButtons(); setStatus('', 'Ván đấu kết thúc — bấm Ván mới để đấu tiếp.'); },
-    setCfg: function (patch) { for (var k in patch) cfg[k] = patch[k]; save(); syncInputs(); },
+    setCfg: function (patch) { for (var k in patch) cfg[k] = patch[k]; if (patch.prov && !patch.provW) cfg.provW = patch.prov; if (patch.prov && !patch.provB) cfg.provB = patch.prov; save(); syncInputs(); },
     getCfg: function () { var o = {}; for (var k in cfg) o[k] = (k === 'key' && cfg.key) ? '(da nhap)' : cfg[k]; return o; },
     maxTokens: function () { return MAX_TOKENS; },
     isProxyOK: function () { return proxyOK; },
+    presetHasKey: function () { return presetHasKey; },
     providers: PROVIDERS
   };
 })();

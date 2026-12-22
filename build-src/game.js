@@ -24,6 +24,35 @@ var Game = (function () {
   var hitstopT = 0;
   var slowT = 0;
   var clock = 0;
+  var chessClock = { on: false, times: { w: 600000, b: 600000 }, incMs: 0, baseMs: 600000 };
+  function fmtClock(ms) {
+    var t = Math.max(0, ms);
+    var m = Math.floor(t / 60000), s = Math.floor((t % 60000) / 1000), d = Math.floor((t % 1000) / 100);
+    return m + ':' + (s < 10 ? '0' : '') + s + '.' + d;
+  }
+  function updateClockDom() {
+    var bar = document.getElementById('clocks');
+    if (!bar) return;
+    bar.classList.toggle('hidden', !chessClock.on);
+    if (typeof Scene3D !== 'undefined' && Scene3D.setClockFaces) Scene3D.setClockFaces(fmtClock(chessClock.times.w), fmtClock(chessClock.times.b), state ? state.turn : 'w', chessClock.on);
+    if (!chessClock.on) return;
+    var ew = document.getElementById('clockW'), eb = document.getElementById('clockB');
+    var bw = document.getElementById('clockBoxW'), bb = document.getElementById('clockBoxB');
+    if (ew) ew.textContent = fmtClock(chessClock.times.w);
+    if (eb) eb.textContent = fmtClock(chessClock.times.b);
+    var turnNow = state ? state.turn : 'w';
+    if (bw) { bw.classList.toggle('active', turnNow === 'w' && history.length > 0); bw.classList.toggle('low', chessClock.times.w < 20000); }
+    if (bb) { bb.classList.toggle('active', turnNow === 'b' && history.length > 0); bb.classList.toggle('low', chessClock.times.b < 20000); }
+  }
+  function setClockControl(minutes, incSec) {
+    if (!minutes) { chessClock.on = false; updateClockDom(); return; }
+    chessClock.on = true;
+    chessClock.baseMs = minutes * 60000;
+    chessClock.incMs = (incSec || 0) * 1000;
+    chessClock.times.w = chessClock.baseMs;
+    chessClock.times.b = chessClock.baseMs;
+    updateClockDom();
+  }
   var hooks = {
     refresh: function () {}, thinking: function () {}, over: function () {},
     promote: function (cb) { cb('q'); }
@@ -121,6 +150,8 @@ var Game = (function () {
     var lastStep = Math.floor(piece.walkPhase / Math.PI);
     var isRider = !!parts.horseLegs;
     var robed = !!parts.robed;
+    var handOn = !opts.noHand && !!(piece.fig && piece.fig.userData && piece.fig.userData.h);
+    var pieceH = piece.fig && piece.fig.userData ? (piece.fig.userData.h || 0.6) : 0.6;
 
     return tween(dur, function (e) {
       h.position.x = fx + dx * e;
@@ -136,6 +167,18 @@ var Game = (function () {
       var bob = Math.abs(Math.sin(ph)) * (isRider ? 0.008 : 0.014);
 
       piece.fig.position.y = bob;
+      if (handOn && Scene3D.handSet) {
+        var sideZ = piece.color === 'w' ? 1 : -1;
+        var enterK = Math.min(1, e / 0.16);
+        var gripK = enterK * (1 - Math.min(1, Math.max(0, (e - 0.84) / 0.16)) * 0.35);
+        var gripY = Scene3D.BOARD_Y + pieceH * 0.8 + bob;
+        var restY3 = 0.14;
+        var hx = h.position.x * gripK;
+        var hz = sideZ * 5.1 + (h.position.z + sideZ * 0.05 - sideZ * 5.1) * gripK;
+        var hy = restY3 + (gripY - restY3) * gripK + Math.sin(Math.min(1, e / 0.3) * Math.PI * 0.5) * 0.08 * gripK;
+        var curlK = 0.25 + 0.65 * Math.min(1, Math.max(0, (e - 0.06) / 0.16)) * (1 - Math.min(1, Math.max(0, (e - 0.82) / 0.16)));
+        Scene3D.handSet(piece.color, new THREE.Vector3(hx, hy, hz), curlK);
+      }
       piece.fig.rotation.z = robed ? swing * 0.05 : swing * 0.02;
 
       if (isRider) {
@@ -172,10 +215,11 @@ var Game = (function () {
   }
 
   function settlePose(piece, yawTo) {
+    if (Scene3D.handRetire) Scene3D.handRetire(piece.color);
     var parts = piece.fig.userData.parts;
     piece.fig.position.y = 0;
     piece.fig.rotation.z = 0;
-    if (parts.lLeg) { parts.lLeg.rotation.x = 0; parts.rLeg.rotation.x = 0; }
+    if (parts.lLeg) { var seatX = parts.seatHipX || 0; parts.lLeg.rotation.x = seatX; parts.rLeg.rotation.x = seatX; }   // vua ngồi ngai: giữ hông gập
     if (parts.rArm) { parts.rArm.rotation.x = piece.rest.rAx; parts.rArm.rotation.z = piece.rest.rAz; }
     if (parts.lArm) { parts.lArm.rotation.x = piece.rest.lAx; parts.lArm.rotation.z = piece.rest.lAz; }
     if (parts.torso) { parts.torso.rotation.x = 0; parts.torso.rotation.y = 0; parts.torso.rotation.z = 0; }
@@ -230,11 +274,12 @@ var Game = (function () {
         var yawAtk = Math.atan2(dp.x - ap.x, dp.z - ap.z);
         Scene3D.slashFx(new THREE.Vector3(ex, Scene3D.BOARD_Y + 0.45, ez), yawAtk, 0xffe2a8);
         Scene3D.spark(chest, 0xffd27a);
-        Scene3D.spark(new THREE.Vector3(dp.x, Scene3D.BOARD_Y + 0.5, dp.z), 0xffb066);
+        Scene3D.debrisBurst(chest, 0xffd27a);
+        Scene3D.dustBurst(chest, 0xcbb59a);
         Scene3D.ringFx(chest, 0xffc46a);
-        Scene3D.flash(chest, 0xffddaa, 16);
-        Scene3D.shake(0.055);
-        hitstopT = 0.075;
+        Scene3D.flash(chest, 0xffddaa, 10);
+        Scene3D.shake(0.035);
+        hitstopT = 0.045;
         // defender rung người
         flinchAnim(defender, ap);
         // tử trận
@@ -270,30 +315,12 @@ var Game = (function () {
 
   function deathAnim(defender, killerPos) {
     var fig = defender.fig;
-    var mats = fig.userData.mats || [];
-    /* Material đã được chia sẻ giữa các quân (giảm draw call) -> mỗi quân
-       phải clone riêng khi chết, nếu không cả 2 phe cùng mờ theo. */
-    if (!fig.userData.__ownMats) {
-      var cloneMap = new Map();
-      fig.traverse(function (o) {
-        if (!o.isMesh || !o.material || Array.isArray(o.material)) return;
-        var src = o.material, cl = cloneMap.get(src.uuid);
-        if (!cl) { cl = src.clone(); cloneMap.set(src.uuid, cl); }
-        o.material = cl;
-      });
-      var own = [];
-      fig.traverse(function (o) {
-        if (o.material && !Array.isArray(o.material) && own.indexOf(o.material) < 0) own.push(o.material);
-      });
-      fig.userData.__ownMats = own;
-      fig.userData.mats = own;
-      mats = own;
-    } else {
-      mats = fig.userData.__ownMats;
-      fig.userData.mats = mats;
-    }
-    mats.forEach(function (m) { m.transparent = true; m.opacity = 1; });
-    // ngã ngược về hướng đánh
+    // KHÔNG clone material lúc chết: clone + bật transparent hàng loạt gây giật ngay đòn ăn quân.
+    // Chỉ mờ sprite quầng sáng (vật liệu riêng từng quân), thân quân chìm xuống khi ngã.
+    var sprites = [];
+    fig.traverse(function (o) {
+      if (o.isSprite && o.material) { o.material.transparent = true; sprites.push({ m: o.material, base: (o.material.opacity == null ? 0.75 : o.material.opacity) }); }
+    });
     var dp = defender.holder.position;
     var dx = dp.x - killerPos.x, dz = dp.z - killerPos.z;
     var yawTo = Math.atan2(dx, dz);
@@ -302,42 +329,35 @@ var Game = (function () {
     var startY = defender.holder.position.y;
     var parts = fig.userData.parts;
 
+    var soulDone = false;
     AudioFX.death();
     return tween(0.85, function (e) {
       if (e < 0.3) {
-        // văng ngược
         var k = e / 0.3;
         fig.rotation.x = -0.35 * k;
         fig.position.y = 0.03 * Math.sin(k * Math.PI);
       } else {
         var t = (e - 0.3) / 0.7;
         var t2 = easeIn(t);
+        if (!soulDone) { soulDone = true; if (Scene3D.soulBurst) Scene3D.soulBurst(new THREE.Vector3(dp.x, Scene3D.BOARD_Y + 0.35, dp.z), defender.color === 'w' ? 0x9fc4ff : 0xff9a7a); }
         fig.rotation.x = -0.35 - t2 * 1.35;
         defender.holder.position.y = startY - t2 * 0.10;
-        fig.position.y = -t2 * 0.02;
+        var fadeT = Math.max(0, (e - 0.55) / 0.45);
+        fig.position.y = -t2 * 0.02 - fadeT * 0.22;
+        fig.scale.set(1 - fadeT * 0.10, 1 - fadeT * 0.10, 1 - fadeT * 0.10);
         if (parts.rArm) parts.rArm.rotation.x = piece_rest(defender, 'rAx') + t2 * 0.9;
         if (parts.lArm) parts.lArm.rotation.x = piece_rest(defender, 'lAx') + t2 * 0.6;
         if (parts.head) parts.head.rotation.x = t2 * 0.5;
-        // mờ dần
-        var o = Math.max(0, 1 - Math.max(0, (e - 0.55) / 0.45));
-        for (var i = 0; i < mats.length; i++) mats[i].opacity = o;
-        if (defender.fig.children) {
-          defender.fig.traverse(function (mm) {
-            if (mm.isSprite && mm.material) mm.material.opacity = o * 0.75;
-          });
-        }
+        for (var i = 0; i < sprites.length; i++) sprites[i].m.opacity = sprites[i].base * (1 - fadeT);
       }
     }, function (t) { return t; }).then(function () {
       defender.alive = false;
       defender.holder.visible = false;
-      // reset về trạng thái sẵn sàng hoàn tác
       fig.rotation.x = 0;
       fig.position.y = 0;
+      fig.scale.set(1, 1, 1);
       defender.holder.position.y = Scene3D.BOARD_Y;
-      mats.forEach(function (m) { m.opacity = 1; });
-      defender.fig.traverse(function (mm) {
-        if (mm.isSprite && mm.material) mm.material.opacity = 0.75;
-      });
+      for (var i = 0; i < sprites.length; i++) sprites[i].m.opacity = sprites[i].base;
     });
   }
 
@@ -368,8 +388,13 @@ var Game = (function () {
       sX = restX - 1.0; sZ = restZ - 0.12;
     }
 
-    var hitFired = false;
+    var hitFired = false, trailStarted = false;
     AudioFX.swing();
+    var trailCol = attacker.color === 'w' ? 0xffd98a : 0xff8a5a;
+    var tDir = -1, tLen = 0.34;
+    if (style === 'thrust') { tDir = 1; tLen = attacker.type === 'n' ? 0.5 : 0.42; }
+    else if (style === 'smash') { tDir = 1; tLen = 0.3; }
+    else if (attacker.type === 'r') { tDir = 1; tLen = 0.38; }
 
     return tween(0.26, function (e) {            // DỰNG
       arm.rotation.x = restX + (wX - restX) * e;
@@ -379,12 +404,13 @@ var Game = (function () {
       h.position.z = bz - fwdZ * e * 0.03;
     }, easeOut).then(function () {
       return tween(0.13, function (e) {          // CHÉM / ĐÂM
+        if (!trailStarted) { trailStarted = true; if (parts.weapon && Scene3D.weaponTrailStart) Scene3D.weaponTrailStart(parts.weapon, trailCol, tDir, tLen); }
         arm.rotation.x = wX + (sX - wX) * e;
         arm.rotation.z = wZ + (sZ - wZ) * e;
         if (torso) torso.rotation.y = restTorsoY + 0.35 - e * 0.65;
         h.position.x = bx + fwdX * (-0.03 + e * 0.12);
         h.position.z = bz + fwdZ * (-0.03 + e * 0.12);
-        if (!hitFired && e > 0.55) { hitFired = true; if (onHit) onHit(); }
+        if (!hitFired && e > 0.55) { hitFired = true; if (onHit) onHit(); if (Scene3D.weaponTrailEnd) Scene3D.weaponTrailEnd(); }
       }, function (t) { return t * t; }).then(function () {
         if (!hitFired) { hitFired = true; if (onHit) onHit(); }
         return tween(0.36, function (e) {        // THU VỀ
@@ -396,6 +422,7 @@ var Game = (function () {
         }, easeOut);
       });
     }).then(function () {
+      if (Scene3D.weaponTrailEnd) Scene3D.weaponTrailEnd();
       arm.rotation.x = restX; arm.rotation.z = restZ;
       if (torso) torso.rotation.y = restTorsoY;
       h.position.x = bx; h.position.z = bz;
@@ -574,14 +601,14 @@ var Game = (function () {
       var tasks = [walkTo(attacker, kp.x, kp.z, { speed: 2.8 })];
       if (rookPiece) {
         var rp = sqPos(rookPiece.sq);
-        tasks.push(walkTo(rookPiece, rp.x, rp.z, { speed: 2.8 }));
+        tasks.push(walkTo(rookPiece, rp.x, rp.z, { speed: 2.8, noHand: true }));
       }
       AudioFX.castle();
       animP = Promise.all(tasks);
     } else if (defender) {
       var cp = sqPos(m.t);
       Scene3D.cineCapture(cp.x, cp.z);
-      slowT = 0.5;
+      slowT = 0.38;
       animP = combat(attacker, defender, m.t);
     } else {
       var tp = sqPos(m.t);
@@ -604,10 +631,11 @@ var Game = (function () {
         Scene3D.setCheck(null);
       }
       hooks.refresh();
+      if (chessClock.on) { chessClock.times[mover] += chessClock.incMs; updateClockDom(); }
       busy = false;
 
       if (st.over) {
-        if (window.LLMBattle) LLMBattle.onGameEnd();
+        if (window.LLMBattle) LLMBattle.onGameEnd(st);
         endGame(st, attacker);
       } else {
         maybeAI();
@@ -836,6 +864,8 @@ var Game = (function () {
     hooks.thinking(false);
     disposePieces();
     state = Chess.createState();
+    chessClock.times.w = chessClock.baseMs; chessClock.times.b = chessClock.baseMs;
+    updateClockDom();
     history = [];
     captured = { w: [], b: [] };
     selected = -1; legal = [];
@@ -858,6 +888,18 @@ var Game = (function () {
   /* ==================== tick ==================== */
   function tick(realDt) {
     clock += realDt;
+    if (chessClock.on && !over && history.length > 0 && state) {
+      chessClock.times[state.turn] -= realDt * 1000;
+      if (chessClock.times[state.turn] <= 0) {
+        chessClock.times[state.turn] = 0;
+        over = true;
+        aiGen++;
+        aiThinking = false;
+        hooks.thinking(false);
+        updateClockDom();
+        hooks.over({ winner: state.turn === 'w' ? 'b' : 'w', reasonVi: 'Hết giờ — thua theo đồng hồ thi đấu' });
+      } else updateClockDom();
+    }
     var dt = realDt;
     if (hitstopT > 0) { dt = realDt * 0.08; hitstopT -= realDt; }
     else if (slowT > 0) { dt = realDt * 0.42; slowT -= realDt; }
@@ -885,7 +927,8 @@ var Game = (function () {
       if (pt.cape) pt.cape.rotation.x = 0.04 + Math.sin(clock * 1.3 + pc.id * 0.7) * 0.035;
       if (pt.robed) pc.fig.rotation.z = Math.sin(clock * 0.8 + pc.id) * 0.022;
       if (pt.orbGlow) {
-        var gs = 0.24 + Math.sin(clock * 2.3 + pc.id * 1.7) * 0.05;
+        var gBase = pt.orbGlow.userData.baseScale || 0.24;
+        var gs = gBase * (1 + Math.sin(clock * 2.3 + pc.id * 1.7) * 0.18);
         pt.orbGlow.scale.set(gs, gs, 1);
       }
     }
@@ -944,6 +987,8 @@ var Game = (function () {
     maybeAI: maybeAI,
     applyMove: applyMove,
     // cho AI chơi ngay một nước (test)
+    setClock: setClockControl,
+    getClock: function () { return { on: chessClock.on, times: { w: chessClock.times.w, b: chessClock.times.b }, incMs: chessClock.incMs, baseMs: chessClock.baseMs }; },
     forceMove: function (m) { return applyMove(m); }
   };
 })();

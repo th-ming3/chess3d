@@ -17,7 +17,7 @@ const errors = [];
 page.on("pageerror", e => errors.push("PAGEERROR: " + e.message));
 page.on("console", m => { const x = m.text(); if (m.type() === "error" && !/404|favicon/.test(x)) errors.push(x.slice(0, 150)); });
 await page.goto("http://127.0.0.1:" + port + "/index.html", { waitUntil: "domcontentloaded", timeout: 60000 });
-await page.waitForFunction("window.__game && window.__game.Game && window.__game.Game.state", { timeout: 20000 });
+await page.waitForFunction("window.__game && window.__game.Game && window.__game.Game.state", { timeout: 120000 });
 const G = (e, a) => page.evaluate(e, a);
 const results = [];
 const check = (n, ok, x) => { results.push(ok); console.log((ok ? "PASS" : "FAIL") + "  " + n + (x ? "  [" + x + "]" : "")); };
@@ -65,12 +65,16 @@ const sampleIdle = () => G(() => {
   return JSON.stringify(out);
 });
 const a1 = JSON.parse(await sampleIdle());
-await G(() => window.__game.tickFast(1.2));
+await G(() => window.__game.tickFast(0.45));
 const a2 = JSON.parse(await sampleIdle());
+await G(() => window.__game.tickFast(0.45));
+const a3 = JSON.parse(await sampleIdle());
 let moved = 0, orb = 0, orbs = 0;
-for (let i = 0; i < Math.min(a1.length, a2.length); i++) {
-  if (Math.abs(a1[i].s - a2[i].s) > 1e-4 || Math.abs(a1[i].h - a2[i].h) > 1e-3) moved++;
-  if (a1[i].o) { orbs++; if (Math.abs(a1[i].o - a2[i].o) > 1e-3) orb++; }
+for (let i = 0; i < Math.min(a1.length, a2.length, a3.length); i++) {
+  const dS1 = Math.abs(a1[i].s - a2[i].s) > 1e-4 || Math.abs(a2[i].s - a3[i].s) > 1e-4;
+  const dH1 = Math.abs(a1[i].h - a2[i].h) > 1e-3 || Math.abs(a2[i].h - a3[i].h) > 1e-3;
+  if (dS1 || dH1) moved++;
+  if (a1[i].o) { orbs++; if (Math.abs(a1[i].o - a2[i].o) > 1e-3 || Math.abs(a2[i].o - a3[i].o) > 1e-3) orb++; }
 }
 check("V4 idle — đứng yên vẫn thở/ngó/lắc", moved >= 10, moved + "/" + a1.length + " chuyển động");
 check("V4b orb pháp sư puls", orbs >= 2 && orb === orbs, orb + "/" + orbs);

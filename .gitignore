@@ -15,3 +15,6 @@ tune-*.png
 !qa-v10-near.png
 !qa-v10-far.png
 !qa-v10-low.png
+
+# Local LLM preset keys (server-side, khong commit)
+llm-keys.local.json

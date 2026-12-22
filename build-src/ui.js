@@ -70,6 +70,15 @@ var UI = (function () {
     $('btnUndo').addEventListener('click', function () {
       gameRef.undo();
     });
+    var clockModes = [[0, 0, 'Tắt'], [10, 0, '10+0'], [5, 3, '5+3'], [3, 2, '3+2']];
+    var clockModeIx = 0;
+    $('btnClock').addEventListener('click', function () {
+      clockModeIx = (clockModeIx + 1) % clockModes.length;
+      var cm = clockModes[clockModeIx];
+      if (gameRef.setClock) gameRef.setClock(cm[0], cm[1]);
+      $('btnClock').textContent = '⏱ Đồng hồ: ' + cm[2];
+      AudioFX.ui(); AudioFX.resume();
+    });
     el.btnSound.addEventListener('click', function () {
       var on = !AudioFX.isEnabled();
       AudioFX.setEnabled(on);
