@@ -10,7 +10,7 @@ const server = http.createServer((req, res) => {
 });
 await new Promise(r => server.listen(0, r));
 const port = server.address().port;
-const browser = await puppeteer.launch({ executablePath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", headless: "new", protocolTimeout: 600000, args: ["--no-sandbox","--use-gl=swiftshader","--enable-unsafe-swiftshader","--autoplay-policy=no-user-gesture-required"] });
+const browser = await puppeteer.launch({ executablePath: "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe", headless: "new", protocolTimeout: 600000, args: ["--no-sandbox","--use-gl=angle","--use-angle=d3d11","--enable-gpu-rasterization","--ignore-gpu-blocklist","--autoplay-policy=no-user-gesture-required"] });
 const page = await browser.newPage();
 await page.setViewport({ width: 1600, height: 1000 });
 const errors = [];
@@ -111,7 +111,7 @@ check("V7 3 screenshot (near/far/low)", true, "");
 
 // V8 FPS + console
 const fps = await G(() => new Promise(res => { let n = 0; const s = performance.now(); (function l() { n++; performance.now() - s < 2000 ? requestAnimationFrame(l) : res(Math.round(n / 2)); })(); }));
-check("V8 FPS > 0", fps > 0, fps + " fps (SwiftShader)");
+check("V8 FPS > 0", fps > 0, fps + " fps (ANGLE)");
 check("V9 console sạch", errors.length === 0, errors.slice(0, 3).join(" | "));
 
 console.log("\nTỔNG visual-qa: " + results.filter(Boolean).length + "/" + results.length + " PASS" + (results.some(r => !r) ? " — FAIL: " + results.map((r, i) => r ? null : i).filter(x => x !== null).join(",") : ""));

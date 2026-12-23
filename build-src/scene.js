@@ -20,6 +20,17 @@ var Scene3D = (function () {
   var camT = { theta: 1.1, phi: 0.52, radius: 14, tx: 0, ty: 0.9, tz: 0 };
   var shakeAmp = 0, shakeT = 0;
 
+  // 4 bàn xếp 4 góc hình chữ nhật. Bàn cờ vua giữ nguyên toạ độ gốc (0,0) vì
+  // luật/quân/highlight bám world-space; 3 bàn phụ đặt quanh nó.
+  var BOARD_DEFS = {
+    chess:   { cx: 0,    cz: 0,     hw: 4.62, hd: 4.62, fx: 6.25, fz: 6.25, phi: 0.55, radius: 13.4, ty: 0.55 },
+    caro:    { cx: 0,    cz: -12.0, hw: 3.14, hd: 3.14, fx: 3.75, fz: 3.75, phi: 0.84, radius: 7.8,  ty: 0.30 },
+    xiangqi: { cx: 12.8, cz: 0,     hw: 2.94, hd: 3.19, fx: 3.62, fz: 3.85, phi: 0.84, radius: 7.8,  ty: 0.30 },
+    go:      { cx: 12.8, cz: -12.0, hw: 3.14, hd: 3.14, fx: 3.75, fz: 3.75, phi: 0.84, radius: 7.8,  ty: 0.30 }
+  };
+  var focus = { id: 'overview', ready: false, gliding: false, shift: 0 };
+  var overviewCache = null;
+
   // highlight
   var hlLast = [], hlSel, hlHover, hlCheck, legalPool = [];
   var squaresMesh, groundMesh;
@@ -951,8 +962,8 @@ var Scene3D = (function () {
       return _blobTex;
     }
 
-    function buildSideTable(cx, cz, W, D) {
-      var g = new THREE.Group(); g.position.set(cx, 0, cz); scene.add(g);
+    function buildSideTable(parent, W, D) {
+      var g = new THREE.Group(); parent.add(g);
       var topT = 0.18;
       var top = new THREE.Mesh(new THREE.BoxGeometry(W, topT, D), tableMat);
       top.position.y = -topT / 2; top.castShadow = top.receiveShadow = true; g.add(top);
@@ -990,8 +1001,8 @@ var Scene3D = (function () {
       return g;
     }
 
-    function buildBoardOn(cx, cz, planeW, planeD, tex) {
-      var g = new THREE.Group(); g.position.set(cx, 0, cz); scene.add(g);
+    function buildBoardOn(parent, planeW, planeD, tex) {
+      var g = new THREE.Group(); parent.add(g);
       var slabW = planeW + 1.42, slabD = planeD + 1.42;
       var slab = new THREE.Mesh(new THREE.BoxGeometry(slabW, 0.15, slabD), slabMat);
       slab.position.y = 0.075; slab.castShadow = slab.receiveShadow = true; g.add(slab);
@@ -1042,11 +1053,12 @@ var Scene3D = (function () {
       return t;
     }
 
-    // ── BÀN CỜ TƯỚNG (bên trái) ──────────────────────────────────────────
-    var XQ_CX = -11.2, XQ_CZ = 0;
+    // ── BÀN CỜ TƯỚNG (góc dưới-phải) ────────────────────────────────────
+    var XQ_CX = BOARD_DEFS.xiangqi.cx, XQ_CZ = BOARD_DEFS.xiangqi.cz;
     var xqCell = 0.50, xqPW = 4.92, xqPD = 5.42;
     var xqGroup = (function () {
-      buildSideTable(XQ_CX, XQ_CZ, 7.05, 7.50);
+      var station = new THREE.Group(); station.position.set(XQ_CX, 0, XQ_CZ); station.name = 'XiangqiStation'; scene.add(station);
+      buildSideTable(station, 7.05, 7.50);
       var SX = 320, W = Math.round(xqPW * SX), H = Math.round(xqPD * SX);
       var c = document.createElement('canvas'); c.width = W; c.height = H;
       var g = c.getContext('2d');
@@ -1085,7 +1097,7 @@ var Scene3D = (function () {
       ['楚', '河'].forEach(function (ch, k) { g.fillText(ch, PX(gx0 + (1.35 + k * 1.05) * xqCell), fz); });
       ['漢', '界'].forEach(function (ch, k) { g.fillText(ch, PX(gx0 + (5.6 + k * 1.05) * xqCell), fz); });
 
-      var grp = buildBoardOn(XQ_CX, XQ_CZ, xqPW, xqPD, newTex(c));
+      var grp = buildBoardOn(station, xqPW, xqPD, newTex(c));
 
       // Quân cờ tướng = đĩa gỗ tiện 3D: thân Lathe vát cạnh, gờ nổi Torus, mặt chữ rời.
       var discProfile = [
@@ -1147,14 +1159,16 @@ var Scene3D = (function () {
       put(1, 7, '炮', true); put(7, 7, '炮', true);
       [0, 2, 4, 6, 8].forEach(function (cc) { put(cc, 3, '卒', false); put(cc, 6, '兵', true); });
       grp.name = 'XiangqiBoard';
-      return grp;
+      grp.userData.boardId = 'xiangqi';
+      return station;
     })();
 
-    // ── BÀN CỜ VÂY (bên phải) ────────────────────────────────────────────
-    var GO_CX = 11.2, GO_CZ = 0;
+    // ── BÀN CỜ VÂY (góc trên-phải) ───────────────────────────────────────
+    var GO_CX = BOARD_DEFS.go.cx, GO_CZ = BOARD_DEFS.go.cz;
     var goCell = 0.24, goPW = 5.28;
     var goGroup = (function () {
-      buildSideTable(GO_CX, GO_CZ, 7.40, 7.40);
+      var station = new THREE.Group(); station.position.set(GO_CX, 0, GO_CZ); station.name = 'GoStation'; scene.add(station);
+      buildSideTable(station, 7.40, 7.40);
       var SX = 320, W = Math.round(goPW * SX);
       var c = document.createElement('canvas'); c.width = c.height = W;
       var g = c.getContext('2d');
@@ -1178,7 +1192,7 @@ var Scene3D = (function () {
         g.beginPath(); g.arc(GP(p[0]), GP(p[1]), 9, 0, Math.PI * 2); g.fill();
       });
 
-      var grp = buildBoardOn(GO_CX, GO_CZ, goPW, goPW, newTex(c));
+      var grp = buildBoardOn(station, goPW, goPW, newTex(c));
 
       var stoneGeo = new THREE.SphereGeometry(0.108, 28, 18);
       var blackMat = new THREE.MeshPhysicalMaterial({ color: 0x0d0e12, metalness: 0.08, roughness: 0.16, clearcoat: 0.9, clearcoatRoughness: 0.1, envMapIntensity: 1.05 });
@@ -1201,13 +1215,86 @@ var Scene3D = (function () {
       goB.forEach(function (p) { stone(p[0], p[1], true); });
       goW.forEach(function (p) { stone(p[0], p[1], false); });
       grp.name = 'GoBoard';
-      return grp;
+      grp.userData.boardId = 'go';
+      return station;
     })();
 
-    window.__sideBoards = { xiangqi: xqGroup, go: goGroup };
+    // ── BÀN CỜ CA-RÔ (góc trên-trái) ─────────────────────────────────────
+    var CARO_CX = BOARD_DEFS.caro.cx, CARO_CZ = BOARD_DEFS.caro.cz;
+    var caroCell = 0.32, caroLN = 15, caroPW = 5.32;
+    var caroGroup = (function () {
+      var station = new THREE.Group(); station.position.set(CARO_CX, 0, CARO_CZ); station.name = 'CaroStation'; scene.add(station);
+      buildSideTable(station, 7.40, 7.40);
+      var SX = 320, W = Math.round(caroPW * SX);
+      var c = document.createElement('canvas'); c.width = c.height = W;
+      var g = c.getContext('2d');
+      g.drawImage(makeWoodCanvas(false, 1024, 0), 0, 0, W, W);
+      g.fillStyle = 'rgba(236,198,128,0.40)'; g.fillRect(0, 0, W, W);
+      var rg = g.createRadialGradient(W / 2, W / 2, 40, W / 2, W / 2, W * 0.62);
+      rg.addColorStop(0, 'rgba(255,244,214,0.18)'); rg.addColorStop(1, 'rgba(70,38,12,0.24)');
+      g.fillStyle = rg; g.fillRect(0, 0, W, W);
+      var k = W / caroPW;
+      var pad = (caroPW - (caroLN - 1) * caroCell) / 2;
+      function CP(i) { return (pad + i * caroCell) * k; }
+      g.strokeStyle = '#2b1a0b'; g.lineCap = 'square';
+      g.lineWidth = 4.2;
+      for (var i = 0; i < caroLN; i++) {
+        g.beginPath(); g.moveTo(CP(i), CP(0)); g.lineTo(CP(i), CP(caroLN - 1)); g.stroke();
+        g.beginPath(); g.moveTo(CP(0), CP(i)); g.lineTo(CP(caroLN - 1), CP(i)); g.stroke();
+      }
+      g.lineWidth = 7.5;
+      g.strokeRect(CP(0), CP(0), CP(caroLN - 1) - CP(0), CP(caroLN - 1) - CP(0));
+      g.fillStyle = '#2b1a0b';
+      [[7, 7], [3, 3], [11, 3], [3, 11], [11, 11]].forEach(function (p) {
+        g.beginPath(); g.arc(CP(p[0]), CP(p[1]), 8, 0, Math.PI * 2); g.fill();
+      });
+
+      var grp = buildBoardOn(station, caroPW, caroPW, newTex(c));
+
+      // Quân X = hai thanh sơn mài đỏ bắt chéo; quân O = vòng ngà.
+      var xMat = new THREE.MeshPhysicalMaterial({ color: 0xb2362b, metalness: 0.05, roughness: 0.30, clearcoat: 0.6, clearcoatRoughness: 0.18, envMapIntensity: 0.85 });
+      var oMat = new THREE.MeshPhysicalMaterial({ color: 0xefe6d2, metalness: 0.0, roughness: 0.30, clearcoat: 0.45, clearcoatRoughness: 0.22, envMapIntensity: 0.8 });
+      var barGeo = new THREE.BoxGeometry(0.255, 0.05, 0.058);
+      var ringGeo = new THREE.TorusGeometry(0.108, 0.035, 14, 40);
+      var cAoGeo = new THREE.CircleGeometry(0.165, 24);
+      var caroHalf = ((caroLN - 1) * caroCell) / 2;
+      function cAo(x, z) {
+        var ao = new THREE.Mesh(cAoGeo, aoMat);
+        ao.rotation.x = -Math.PI / 2; ao.position.set(x, BOARD_Y + 0.0016, z); grp.add(ao);
+      }
+      function putX(col, row, rot) {
+        var x = -caroHalf + col * caroCell, z = -caroHalf + row * caroCell;
+        var pg = new THREE.Group();
+        pg.position.set(x, BOARD_Y + 0.027, z);
+        pg.rotation.y = (rot || 0);
+        var b1 = new THREE.Mesh(barGeo, xMat); b1.rotation.y = Math.PI / 4; b1.castShadow = true; pg.add(b1);
+        var b2 = new THREE.Mesh(barGeo, xMat); b2.rotation.y = -Math.PI / 4; b2.castShadow = true; pg.add(b2);
+        grp.add(pg);
+        cAo(x, z);
+      }
+      function putO(col, row) {
+        var x = -caroHalf + col * caroCell, z = -caroHalf + row * caroCell;
+        var m = new THREE.Mesh(ringGeo, oMat);
+        m.rotation.x = Math.PI / 2;
+        m.position.set(x, BOARD_Y + 0.036, z);
+        m.castShadow = true; m.receiveShadow = true;
+        grp.add(m);
+        cAo(x, z);
+      }
+      var xs = [[7, 7], [6, 6], [8, 6], [7, 5], [5, 8], [9, 8], [4, 4], [10, 4], [7, 10], [5, 5], [9, 9], [3, 9]];
+      var os = [[6, 7], [8, 7], [7, 6], [7, 8], [6, 5], [8, 5], [5, 7], [9, 7], [4, 9], [10, 9], [8, 10], [6, 9]];
+      xs.forEach(function (p, i) { putX(p[0], p[1], ((i % 3) - 1) * 0.06); });
+      os.forEach(function (p) { putO(p[0], p[1]); });
+      grp.name = 'CaroBoard';
+      grp.userData.boardId = 'caro';
+      return station;
+    })();
+
+    window.__sideBoards = { xiangqi: xqGroup, go: goGroup, caro: caroGroup };
     window.__sideBoardsInfo = {
       xiangqi: { cx: XQ_CX, cz: XQ_CZ, pieces: 32, cell: xqCell, planeW: xqPW, planeD: xqPD },
-      go: { cx: GO_CX, cz: GO_CZ, stones: 34, cell: goCell, planeW: goPW }
+      go: { cx: GO_CX, cz: GO_CZ, stones: 34, cell: goCell, planeW: goPW },
+      caro: { cx: CARO_CX, cz: CARO_CZ, lines: caroLN, cell: caroCell, planeW: caroPW, xs: 12, os: 12 }
     };
   }
 
@@ -1358,9 +1445,162 @@ var Scene3D = (function () {
     }
   }
 
+  /* ===================== focus bàn + camera ===================== */
+  var TAN_HALF_FOV = Math.tan(21 * Math.PI / 180);   // fov 42 -> nửa 21°
+  function panelInsetPx() {
+    try {
+      var p = document.getElementById('panel');
+      if (!p) return 0;
+      var r = p.getBoundingClientRect();
+      if (r.width < 40 || r.height < 40) return 0;
+      if (r.left > window.innerWidth * 0.5) return Math.max(0, window.innerWidth - r.left);
+    } catch (e) {}
+    return 0;
+  }
+  function focusShiftFor(radius, theta) {
+    var W = Math.max(1, window.innerWidth), H = Math.max(1, window.innerHeight);
+    var inset = panelInsetPx();
+    return (inset / W) * radius * TAN_HALF_FOV * (W / H);
+  }
+  function viewTarget(cx, cz, radius, theta, ty) {
+    var sh = focusShiftFor(radius, theta);
+    return { tx: cx + Math.cos(theta) * sh, ty: ty, tz: cz - Math.sin(theta) * sh, shift: sh };
+  }
+  var _tmpCam = null;
+  function overviewFit(theta, phi) {
+    var xmin = Infinity, xmax = -Infinity, zmin = Infinity, zmax = -Infinity;
+    for (var id in BOARD_DEFS) {
+      var d = BOARD_DEFS[id];
+      xmin = Math.min(xmin, d.cx - d.fx); xmax = Math.max(xmax, d.cx + d.fx);
+      zmin = Math.min(zmin, d.cz - d.fz); zmax = Math.max(zmax, d.cz + d.fz);
+    }
+    var bcx = (xmin + xmax) / 2, bcz = (zmin + zmax) / 2;
+    var W = Math.max(1, window.innerWidth), H = Math.max(1, window.innerHeight), aspect = W / H;
+    var inset = panelInsetPx();
+    var xminN = -1 + 0.045, xmaxN = 1 - 2 * inset / W - 0.045, ymaxN = 0.86;
+    if (!_tmpCam) _tmpCam = new THREE.PerspectiveCamera(42, 1, 0.1, 300);
+    var v = new THREE.Vector3();
+    function fits(r) {
+      var t = viewTarget(bcx, bcz, r, theta, 0.4);
+      _tmpCam.aspect = aspect; _tmpCam.fov = 42; _tmpCam.updateProjectionMatrix();
+      var cp = Math.cos(phi), sp = Math.sin(phi);
+      _tmpCam.position.set(t.tx + r * Math.sin(theta) * cp, t.ty + r * sp, t.tz + r * Math.cos(theta) * cp);
+      _tmpCam.lookAt(t.tx, t.ty, t.tz);
+      _tmpCam.updateMatrixWorld(true);
+      for (var xi = 0; xi < 2; xi++) for (var zi = 0; zi < 2; zi++) for (var yi = 0; yi < 2; yi++) {
+        v.set(xi ? xmax : xmin, yi ? 1.4 : 0, zi ? zmax : zmin).project(_tmpCam);
+        if (v.x < xminN || v.x > xmaxN || v.y < -ymaxN || v.y > ymaxN || v.z > 1) return false;
+      }
+      return true;
+    }
+    var lo = 12, hi = 90;
+    for (var i = 0; i < 26; i++) { var mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
+    return { cx: bcx, cz: bcz, radius: hi };
+  }
+  function computeFocusView(id) {
+    if (id === 'overview') {
+      var fit = overviewFit(0, 0.92);
+      overviewCache = { cx: fit.cx, cz: fit.cz, radius: fit.radius };
+      var t = viewTarget(fit.cx, fit.cz, fit.radius, 0, 0.4);
+      camT.theta = 0; camT.phi = 0.92; camT.radius = fit.radius;
+      camT.tx = t.tx; camT.ty = t.ty; camT.tz = t.tz; focus.shift = t.shift;
+      return;
+    }
+    var d = BOARD_DEFS[id];
+    var theta = camT.theta;
+    var t2 = viewTarget(d.cx, d.cz, d.radius, theta, d.ty);
+    camT.phi = d.phi; camT.radius = d.radius;
+    camT.tx = t2.tx; camT.ty = t2.ty; camT.tz = t2.tz; focus.shift = t2.shift;
+  }
+  function applyShadowFocus(id) {
+    if (!keyLight || !keyLight.shadow) return;
+    var cx = 0, cz = 0, half = 21;
+    if (id === 'overview') {
+      var xmin = Infinity, xmax = -Infinity, zmin = Infinity, zmax = -Infinity;
+      for (var bid in BOARD_DEFS) {
+        var bd = BOARD_DEFS[bid];
+        xmin = Math.min(xmin, bd.cx - bd.fx); xmax = Math.max(xmax, bd.cx + bd.fx);
+        zmin = Math.min(zmin, bd.cz - bd.fz); zmax = Math.max(zmax, bd.cz + bd.fz);
+      }
+      cx = (xmin + xmax) / 2; cz = (zmin + zmax) / 2; half = Math.max(xmax - xmin, zmax - zmin) / 2 + 2.6;
+    } else if (BOARD_DEFS[id]) {
+      cx = BOARD_DEFS[id].cx; cz = BOARD_DEFS[id].cz;
+      half = id === 'chess' ? 9.5 : 5.6;
+    }
+    keyLight.target.position.set(cx, 0.1, cz);
+    keyLight.position.set(cx - 6.5, 11.1, cz + 5.5);
+    keyLight.target.updateMatrixWorld(true);
+    var sc = keyLight.shadow.camera;
+    sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half;
+    sc.near = 1; sc.far = 60;
+    sc.updateProjectionMatrix();
+    keyLight.shadow.needsUpdate = true;
+    if (renderer && renderer.shadowMap) renderer.shadowMap.needsUpdate = true;
+  }
+  function syncDockUI(id) {
+    try {
+      var dock = document.getElementById('boardDock');
+      if (!dock) return;
+      var bs = dock.querySelectorAll('button[data-board]');
+      for (var i = 0; i < bs.length; i++) {
+        var on = bs[i].getAttribute('data-board') === id;
+        bs[i].classList.toggle('on', on);
+        bs[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+      }
+    } catch (e) {}
+  }
+  function focusBoard(id, instant) {
+    if (id !== 'overview' && !BOARD_DEFS[id]) id = 'overview';
+    cancelCine(false);
+    focus.id = id; focus.ready = true;
+    computeFocusView(id);
+    if (instant) {
+      cam.theta = camT.theta; cam.phi = camT.phi; cam.radius = camT.radius;
+      cam.tx = camT.tx; cam.ty = camT.ty; cam.tz = camT.tz;
+      focus.gliding = false;
+    } else {
+      focus.gliding = true;
+    }
+    applyShadowFocus(id);
+    syncDockUI(id);
+    return id;
+  }
+  function reflowFocus() {
+    if (!focus.ready) return;
+    if (focus.id === 'overview') {
+      computeFocusView('overview');
+    } else {
+      var d = BOARD_DEFS[focus.id];
+      var t = viewTarget(d.cx, d.cz, camT.radius, camT.theta, d.ty);
+      camT.tx = t.tx; camT.ty = t.ty; camT.tz = t.tz; focus.shift = t.shift;
+    }
+    applyShadowFocus(focus.id);
+  }
+  function maxRadius() {
+    if (!overviewCache) {
+      var f = overviewFit(0, 0.92);
+      overviewCache = { cx: f.cx, cz: f.cz, radius: f.radius };
+    }
+    return Math.max(20, Math.min(140, overviewCache.radius * 1.2));
+  }
+  function pickBoard(clientX, clientY) {
+    if (!canvas || !camera) return null;
+    var rect = canvas.getBoundingClientRect();
+    ndc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    ndc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    raycaster.setFromCamera(ndc, camera);
+    if (!raycaster.ray.intersectPlane(planeY, hitPt)) return null;
+    for (var id in BOARD_DEFS) {
+      var d = BOARD_DEFS[id];
+      if (Math.abs(hitPt.x - d.cx) <= d.hw && Math.abs(hitPt.z - d.cz) <= d.hd) return id;
+    }
+    return null;
+  }
+
   /* ===================== camera ===================== */
   function cineCapture(x, z) {
     if (!camera) return;
+    if (focus.id !== 'overview' && focus.id !== 'chess') return;   // đang xem bàn phụ: không cướp camera
     if (!cine.on || !cine.saved) {
       cine.saved = { theta: camT.theta, phi: camT.phi, radius: camT.radius, tx: camT.tx, ty: camT.ty, tz: camT.tz };
     }
@@ -1368,7 +1608,8 @@ var Scene3D = (function () {
     camT.theta = camT.theta + 0.34;
     camT.phi = 0.44;
     camT.radius = Math.max(6.8, Math.min(camT.radius * 0.60, 8.4));
-    camT.tx = x * 0.72; camT.ty = 0.62; camT.tz = z * 0.72;
+    var sh = focusShiftFor(camT.radius, camT.theta);
+    camT.tx = Math.cos(camT.theta) * sh + x * 0.72; camT.ty = 0.62; camT.tz = -Math.sin(camT.theta) * sh + z * 0.72;
   }
   function cancelCine(restore) {
     if (!cine.on) return;
@@ -1388,7 +1629,23 @@ var Scene3D = (function () {
       }
       if (cine.back && cine.t >= cine.dur) { cine.on = false; cine.saved = null; }
     }
-    var k = 1 - Math.pow(0.0001, dt);   // damping mịn
+    if (focus.gliding) {
+      var settled = Math.abs(camT.theta - cam.theta) < 0.002 && Math.abs(camT.phi - cam.phi) < 0.002 &&
+        Math.abs(camT.radius - cam.radius) < 0.02 && Math.abs(camT.tx - cam.tx) < 0.015 &&
+        Math.abs(camT.ty - cam.ty) < 0.015 && Math.abs(camT.tz - cam.tz) < 0.015;
+      if (settled) focus.gliding = false;
+    }
+    // giữ tâm bàn đang xem khớp vùng nhìn thấy (trừ khoảng panel bên phải) khi xoay/zoom
+    if (focus.ready && !focus.gliding && !cine.on) {
+      var fc = focus.id === 'overview'
+        ? (overviewCache ? { cx: overviewCache.cx, cz: overviewCache.cz, ty: 0.4 } : null)
+        : BOARD_DEFS[focus.id];
+      if (fc) {
+        var ft = viewTarget(fc.cx, fc.cz, camT.radius, camT.theta, fc.ty);
+        camT.tx = ft.tx; camT.ty = ft.ty; camT.tz = ft.tz; focus.shift = ft.shift;
+      }
+    }
+    var k = 1 - Math.pow(focus.gliding ? 0.004 : 0.0001, dt);   // damping mịn; lướt chậm hơn khi đổi bàn
     cam.theta += (camT.theta - cam.theta) * k;
     cam.phi += (camT.phi - cam.phi) * k;
     cam.radius += (camT.radius - cam.radius) * k;
@@ -1489,13 +1746,13 @@ var Scene3D = (function () {
 
     scene = new THREE.Scene();
     scene.background = makeBackgroundTexture();
-    scene.fog = new THREE.Fog(0x14161a, 30, 95);   // xa hơn: hết phủ sương khi zoom ra
-    var backdrop = new THREE.Mesh(new THREE.CylinderGeometry(32, 32, 14, 48, 1, true), new THREE.MeshBasicMaterial({ map: makeBackdropTexture(), side: THREE.BackSide }));
+    scene.fog = new THREE.Fog(0x14161a, 46, 175);   // xa hơn: phủ 4 bàn ở góc mà không mờ bàn
+    var backdrop = new THREE.Mesh(new THREE.CylinderGeometry(85, 85, 52, 64, 1, true), new THREE.MeshBasicMaterial({ map: makeBackdropTexture(), side: THREE.BackSide }));
     backdrop.material.fog = false;
-    backdrop.position.y = 5.5;
+    backdrop.position.y = 15;
     scene.add(backdrop);
 
-    camera = new THREE.PerspectiveCamera(42, 1, 0.1, 120);
+    camera = new THREE.PerspectiveCamera(42, 1, 0.1, 320);
     raycaster = new THREE.Raycaster();
 
     // ánh sáng
@@ -1572,6 +1829,7 @@ var Scene3D = (function () {
     loadStageModels();
     buildSideBoards();
     resize();
+    focusBoard('overview', true);
     return true;
   }
 
@@ -1583,6 +1841,7 @@ var Scene3D = (function () {
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     try { PostFX.enableDpr(renderer.getPixelRatio()); PostFX.setSize(w, h); } catch (e) {}
+    reflowFocus();
   }
 
   function render(dt) {
@@ -1614,6 +1873,10 @@ var Scene3D = (function () {
     contactShadow: contactShadow,
     cineCapture: cineCapture, cancelCine: cancelCine,
     get cineActive() { return cine.on; },
+    focusBoard: focusBoard, pickBoard: pickBoard, maxRadius: maxRadius,
+    getFocus: function () { return focus.id; },
+    getCamera: function () { return camera; },
+    boardDefs: BOARD_DEFS,
     flip: flip,
     cam: cam, camT: camT
   };

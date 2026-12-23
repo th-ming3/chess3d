@@ -24,6 +24,25 @@
     UI.init(Game);
     Game.newGame('ai', 'tb');
 
+    /* ---------- chọn bàn (4 bàn) ---------- */
+    var dock = document.getElementById('boardDock');
+    if (dock) {
+      dock.addEventListener('click', function (e) {
+        var btn = e.target && e.target.closest ? e.target.closest('button[data-board]') : null;
+        if (!btn) return;
+        AudioFX.ensure(); AudioFX.resume();
+        Scene3D.focusBoard(btn.getAttribute('data-board'));
+      });
+    }
+    window.addEventListener('keydown', function (e) {
+      if (e.ctrlKey || e.altKey || e.metaKey) return;
+      var t = e.target && e.target.tagName;
+      if (t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT') return;
+      var map = { '1': 'overview', '2': 'chess', '3': 'xiangqi', '4': 'go', '5': 'caro' };
+      if (e.key === 'Escape') { Scene3D.focusBoard('overview'); return; }
+      if (map[e.key]) Scene3D.focusBoard(map[e.key]);
+    });
+
     /* ---------- input ---------- */
     canvas.addEventListener('pointerdown', function (e) {
       AudioFX.ensure(); AudioFX.resume();
@@ -51,7 +70,7 @@
           var ps = ids.map(function (k) { return pointers[k]; });
           var d = Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y);
           if (pinchDist > 0 && d > 0) {
-            Scene3D.camT.radius = clamp(Scene3D.camT.radius * (pinchDist / d), 5.5, 20);
+            Scene3D.camT.radius = clamp(Scene3D.camT.radius * (pinchDist / d), 5.5, Scene3D.maxRadius());
           }
           pinchDist = d;
           dragMoved = true;
@@ -79,8 +98,14 @@
       if (!dragMoved) {
         var dt = performance.now() - downT;
         if (dt < 600) {
-          var sq = Scene3D.pickSquare(e.clientX, e.clientY);
-          if (sq >= 0) Game.clickSquare(sq);
+          var curFocus = Scene3D.getFocus();
+          var hitBoard = Scene3D.pickBoard(e.clientX, e.clientY);
+          if (hitBoard && hitBoard !== curFocus) {
+            Scene3D.focusBoard(hitBoard);   // nhấp vào bàn khác: soi bàn đó
+          } else if (curFocus === 'chess') {
+            var sq = Scene3D.pickSquare(e.clientX, e.clientY);
+            if (sq >= 0) Game.clickSquare(sq);
+          }
         }
       }
     });
@@ -92,7 +117,7 @@
     canvas.addEventListener('wheel', function (e) {
       e.preventDefault();
       Scene3D.cancelCine(true);
-      Scene3D.camT.radius = clamp(Scene3D.camT.radius * Math.exp(e.deltaY * 0.0011), 5.5, 20);
+      Scene3D.camT.radius = clamp(Scene3D.camT.radius * Math.exp(e.deltaY * 0.0011), 5.5, Scene3D.maxRadius());
     }, { passive: false });
 
     canvas.addEventListener('contextmenu', function (e) { e.preventDefault(); });
@@ -107,6 +132,9 @@
     window.__game = {
       Game: Game, Chess: Chess, Scene3D: Scene3D, UI: UI, AudioFX: AudioFX,
       squareAt: function (x, y) { return Scene3D.pickSquare(x, y); },
+      pickBoardAt: function (x, y) { return Scene3D.pickBoard(x, y); },
+      focusBoard: function (id, inst) { return Scene3D.focusBoard(id, inst); },
+      getFocus: function () { return Scene3D.getFocus(); },
       projectSquare: function (sq) { return Scene3D.projectSquare(sq); },
       loadFen: function (fen) { Game.loadFen(fen); },
       clickSq: function (sq) { Game.clickSquare(sq); },
@@ -123,9 +151,12 @@
   }
 
   function hover(x, y) {
-    var sq = Scene3D.pickSquare(x, y);
+    var curFocus = Scene3D.getFocus();
+    var sq = (curFocus === 'chess' || curFocus === 'overview') ? Scene3D.pickSquare(x, y) : -1;
     var actionable = Game.hoverSquare(sq);
-    canvas.classList.toggle('point', !!actionable);
+    var hitBoard = Scene3D.pickBoard(x, y);
+    var canFocus = !!hitBoard && hitBoard !== curFocus;
+    canvas.classList.toggle('point', !!actionable || canFocus);
   }
 
   function clamp(v, a, b) { return Math.max(a, Math.min(b, v)); }
