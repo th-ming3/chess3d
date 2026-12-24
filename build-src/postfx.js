@@ -11,16 +11,16 @@ var PostFX = (function () {
   var renderer = null, sceneRef = null, camRef = null;
   var ok = false;
   var pxRatio = 1;
-  var params = { bloomStrength: 0.14, bloomRadius: 0.34, bloomThreshold: 1.08,
-                 exposure: 1.00, vignette: 0.16, grain: 0.0, sharpen: 0.42 };
+  var params = { bloomStrength: 0.22, bloomRadius: 0.45, bloomThreshold: 1.02,
+                 exposure: 1.06, vignette: 0.24, grain: 0.0, sharpen: 0.5 };
 
   var GradeShader = {
     uniforms: {
       tDiffuse: { value: null },
-      uVignette: { value: 0.30 },
+      uVignette: { value: 0.24 },
       uGrain: { value: 0.0 },
       uTime: { value: 0.0 },
-      uSat: { value: 1.05 },
+      uSat: { value: 1.16 },
       uTexel: { value: new THREE.Vector2(1 / 1400, 1 / 900) },
       uSharp: { value: 0.42 }
     },

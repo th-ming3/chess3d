@@ -35,6 +35,7 @@ var Scene3D = (function () {
   var hlLast = [], hlSel, hlHover, hlCheck, legalPool = [];
   var squaresMesh, groundMesh;
   var sparks = [], rings = [], slashes = [];
+  var lanterns = null;
   var clockProp = null, clockFaceW = null, clockFaceB = null, clockBtnW3 = null, clockBtnB3 = null;
   var sparkPool = [], slashPool = [], slashGeoShared = null;
   var shardPool = [], shards = [], dustPool = [], dusts = [], soulPool = [], souls = [], _softTex = null;
@@ -1054,6 +1055,8 @@ var Scene3D = (function () {
     }
 
     // ── BÀN CỜ TƯỚNG (góc dưới-phải) ────────────────────────────────────
+    var backB = ['車', '馬', '象', '士', '將', '士', '象', '馬', '車'];
+    var backR = ['車', '馬', '相', '仕', '帥', '仕', '相', '馬', '車'];
     var XQ_CX = BOARD_DEFS.xiangqi.cx, XQ_CZ = BOARD_DEFS.xiangqi.cz;
     var xqCell = 0.50, xqPW = 4.92, xqPD = 5.42;
     var xqGroup = (function () {
@@ -1100,68 +1103,206 @@ var Scene3D = (function () {
       var grp = buildBoardOn(station, xqPW, xqPD, newTex(c));
 
       // Quân cờ tướng = đĩa gỗ tiện 3D: thân Lathe vát cạnh, gờ nổi Torus, mặt chữ rời.
-      var discProfile = [
-        new THREE.Vector2(0.186, 0.0),
-        new THREE.Vector2(0.205, 0.006),
-        new THREE.Vector2(0.205, 0.058),
-        new THREE.Vector2(0.198, 0.072),
-        new THREE.Vector2(0.186, 0.076)
-      ];
-      var discGeo = new THREE.LatheGeometry(discProfile, 44);
-      var discTopGeo = new THREE.CircleGeometry(0.1855, 44);
-      var discRimGeo = new THREE.TorusGeometry(0.1915, 0.0075, 10, 44);
-      var sideMat = new THREE.MeshStandardMaterial({ color: 0x8a5a2b, metalness: 0.04, roughness: 0.5, envMapIntensity: 0.5 });
-      var aoGeo = new THREE.CircleGeometry(0.232, 28);
-      var matCache = {};
-      function charMat(ch, red) {
-        var key = ch + (red ? 'r' : 'b');
-        if (matCache[key]) return matCache[key];
-        var cv = document.createElement('canvas'); cv.width = cv.height = 256;
-        var q = cv.getContext('2d');
-        var rg2 = q.createRadialGradient(128, 104, 8, 128, 128, 150);
-        rg2.addColorStop(0, '#fcf3da'); rg2.addColorStop(0.68, '#efdcb2'); rg2.addColorStop(1, '#d2b17c');
-        q.fillStyle = rg2; q.fillRect(0, 0, 256, 256);
-        var ink = red ? '#b01f1c' : '#1b1512';
-        q.strokeStyle = ink; q.lineWidth = 11;
-        q.beginPath(); q.arc(128, 128, 108, 0, Math.PI * 2); q.stroke();
-        q.lineWidth = 3.5;
-        q.beginPath(); q.arc(128, 128, 93, 0, Math.PI * 2); q.stroke();
-        q.fillStyle = ink; q.textAlign = 'center'; q.textBaseline = 'middle';
-        q.font = '700 132px "KaiTi","STKaiti","SimSun","Microsoft YaHei",serif';
-        q.fillText(ch, 128, 135);
-        var m = new THREE.MeshStandardMaterial({ map: newTex(cv), metalness: 0.02, roughness: 0.44, envMapIntensity: 0.62 });
-        matCache[key] = m;
-        return m;
-      }
-      function put(col, row, ch, red) {
-        var x = gx0 + col * xqCell, z = gz0 + row * xqCell;
-        var pg = new THREE.Group();
-        pg.position.set(x, BOARD_Y, z);
-        pg.rotation.y = (((col * 7 + row * 13) % 5) - 2) * 0.025;
-        var body = new THREE.Mesh(discGeo, sideMat);
-        body.castShadow = true; body.receiveShadow = true;
-        pg.add(body);
-        var rim = new THREE.Mesh(discRimGeo, sideMat);
-        rim.rotation.x = Math.PI / 2; rim.position.y = 0.0745; rim.castShadow = true;
-        pg.add(rim);
-        var face = new THREE.Mesh(discTopGeo, charMat(ch, red));
-        face.rotation.x = -Math.PI / 2; face.position.y = 0.0768; face.receiveShadow = true;
-        pg.add(face);
-        grp.add(pg);
-        var ao = new THREE.Mesh(aoGeo, aoMat);
-        ao.rotation.x = -Math.PI / 2; ao.position.set(x, BOARD_Y + 0.0012, z);
-        grp.add(ao);
-      }
-      var backB = ['車', '馬', '象', '士', '將', '士', '象', '馬', '車'];
-      var backR = ['車', '馬', '相', '仕', '帥', '仕', '相', '馬', '車'];
+      // Redesigned 3D pieces with proper thickness and detail
+// King (Cờ Vua): tall tapered with cross top
+// Advisor/Guard (Cờ Tướng): curved distinctive shape
+// Guard/Minister (Cờ Vây): similar to advisor
+// Rook (Cờ Ca-ro): tower with crenellations
+
+// King profile - tall with tapered top
+var kingProfile = [
+  new THREE.Vector2(0.25, 0.0),
+  new THREE.Vector2(0.25, 0.12),
+  new THREE.Vector2(0.22, 0.15),
+  new THREE.Vector2(0.18, 0.18),
+  new THREE.Vector2(0.12, 0.20),
+  new THREE.Vector2(0.08, 0.20),
+  new THREE.Vector2(0.04, 0.18),
+  new THREE.Vector2(0.02, 0.15),
+  new THREE.Vector2(0.01, 0.12),
+  new THREE.Vector2(0.005, 0.10)
+];
+// Lathe the king body - taller than before
+var kingGeo = new THREE.LatheGeometry(kingProfile, 32);
+// King top decorative piece
+var kingTopGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.08, 16);
+// Cross on top of king
+var kingCrossGeo = new THREE.BoxGeometry(0.06, 0.12, 0.06);
+
+// Advisor/Guard profile - curved, distinctive shape
+var advisorProfile = [
+  new THREE.Vector2(0.22, 0.0),
+  new THREE.Vector2(0.22, 0.10),
+  new THREE.Vector2(0.18, 0.13),
+  new THREE.Vector2(0.12, 0.15),
+  new THREE.Vector2(0.08, 0.15),
+  new THREE.Vector2(0.04, 0.12),
+  new THREE.Vector2(0.02, 0.08)
+];
+// Lathe the advisor/guard body
+var advisorGeo = new THREE.LatheGeometry(advisorProfile, 32);
+
+// Rook profile - tower shape with crenellations
+var rookProfile = [
+  new THREE.Vector2(0.18, 0.0),
+  new THREE.Vector2(0.18, 0.15),
+  new THREE.Vector2(0.15, 0.18),
+  new THREE.Vector2(0.10, 0.20),
+  new THREE.Vector2(0.05, 0.22),
+  new THREE.Vector2(0.02, 0.22),
+  new THREE.Vector2(0.01, 0.18)
+];
+// Lathe the rook body
+var rookGeo = new THREE.LatheGeometry(rookProfile, 32);
+
+// Rim geometry shared by all pieces - slightly thicker rim
+var pieceRimGeo = new THREE.TorusGeometry(0.18, 0.018, 8, 32);
+// Face/top geometry for all pieces
+var pieceFaceGeo = new THREE.CircleGeometry(0.17, 32);
+
+// Material for piece sides - wood with good shading variation
+var pieceSideMat = new THREE.MeshPhysicalMaterial({ color: 0x5d3a1a, metalness: 0.08, roughness: 0.32, clearcoat: 0.85, clearcoatRoughness: 0.22, envMapIntensity: 0.9 });
+// Mặt trên ngà cũ (ivory) — sơn mài cao cấp
+var pieceTopMat = new THREE.MeshPhysicalMaterial({ color: 0xf3e7cf, metalness: 0.02, roughness: 0.28, clearcoat: 0.6, clearcoatRoughness: 0.25, envMapIntensity: 0.95 });
+// Viền vàng đồng cho quân siêu cấp
+var pieceGoldMat = new THREE.MeshPhysicalMaterial({ color: 0xd4a437, metalness: 1.0, roughness: 0.28, envMapIntensity: 1.35 });
+// Cache texture chữ cho mặt quân
+var pieceMatCache = {};
+// Redesigned 3D piece creation function
+// Replaces the old put() function
+// Parameters: col, row, ch (character), red (color), pieceType ('king'|'advisor'|'guard'|'rook')
+function putPiece3D(col, row, ch, red, pieceType) {
+  var x = gx0 + col * xqCell, z = gz0 + row * xqCell;
+  var pg = new THREE.Group();
+  pg.position.set(x, BOARD_Y, z);
+  pg.rotation.y = (((col * 7 + row * 13) % 5) - 2) * 0.025;
+  
+  var body, rim, face, extra;
+  
+  if (pieceType === 'king') {
+    body = new THREE.Mesh(kingGeo, pieceSideMat);
+    body.castShadow = true; body.receiveShadow = true;
+    pg.add(body);
+    rim = new THREE.Mesh(pieceRimGeo, pieceGoldMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.22;
+    rim.castShadow = true;
+    pg.add(rim);
+    face = new THREE.Mesh(pieceFaceGeo, pieceCharMat(ch, red));
+    face.rotation.x = -Math.PI / 2;
+    face.position.y = 0.225;
+    face.receiveShadow = true;
+    pg.add(face);
+    extra = new THREE.Mesh(kingCrossGeo, pieceSideMat);
+    extra.position.y = 0.29;
+    extra.castShadow = true;
+    pg.add(extra);
+  } else if (pieceType === 'advisor') {
+    body = new THREE.Mesh(advisorGeo, pieceSideMat);
+    body.castShadow = true; body.receiveShadow = true;
+    pg.add(body);
+    rim = new THREE.Mesh(pieceRimGeo, pieceGoldMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.18;
+    rim.castShadow = true;
+    pg.add(rim);
+    face = new THREE.Mesh(pieceFaceGeo, pieceCharMat(ch, red));
+    face.rotation.x = -Math.PI / 2;
+    face.position.y = 0.185;
+    face.receiveShadow = true;
+    pg.add(face);
+  } else if (pieceType === 'guard') {
+    body = new THREE.Mesh(advisorGeo, pieceSideMat);
+    body.castShadow = true; body.receiveShadow = true;
+    pg.add(body);
+    rim = new THREE.Mesh(pieceRimGeo, pieceGoldMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.18;
+    rim.castShadow = true;
+    pg.add(rim);
+    face = new THREE.Mesh(pieceFaceGeo, pieceCharMat(ch, red));
+    face.rotation.x = -Math.PI / 2;
+    face.position.y = 0.185;
+    face.receiveShadow = true;
+    pg.add(face);
+  } else if (pieceType === 'rook') {
+    body = new THREE.Mesh(rookGeo, pieceSideMat);
+    body.castShadow = true; body.receiveShadow = true;
+    pg.add(body);
+    rim = new THREE.Mesh(pieceRimGeo, pieceGoldMat);
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = 0.25;
+    rim.castShadow = true;
+    pg.add(rim);
+    extra = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.06), pieceSideMat);
+    extra.position.y = 0.31;
+    extra.castShadow = true;
+    pg.add(extra);
+    face = new THREE.Mesh(pieceFaceGeo, pieceCharMat(ch, red));
+    face.rotation.x = -Math.PI / 2;
+    face.position.y = 0.255;
+    face.receiveShadow = true;
+    pg.add(face);
+  }
+  
+  grp.add(pg);
+  var ao = new THREE.Mesh(new THREE.CircleGeometry(0.18, 32), aoMat);
+  ao.rotation.x = -Math.PI / 2; ao.position.set(x, BOARD_Y + 0.0012, z);
+  grp.add(ao);
+}
+function pieceCharMat(ch, red) {
+  var key = ch + (red ? 'r' : 'b');
+  if (pieceMatCache[key]) return pieceMatCache[key];
+  var cv = document.createElement('canvas'); cv.width = cv.height = 256;
+  var q = cv.getContext('2d');
+  // Wood tone background with radial gradient
+  var rg2 = q.createRadialGradient(128, 104, 8, 128, 128, 150);
+  rg2.addColorStop(0, '#fcf3da'); rg2.addColorStop(0.68, '#efdcb2'); rg2.addColorStop(1, '#d2b17c');
+  q.fillStyle = rg2; q.fillRect(0, 0, 256, 256);
+  // Red or black ink color
+  var ink = red ? '#c11a1a' : '#18100c';
+  // Draw outer circle border
+  q.strokeStyle = ink; q.lineWidth = 14;
+  q.beginPath(); q.arc(128, 128, 106, 0, Math.PI * 2); q.stroke();
+  // Inner circle border for framing
+  q.lineWidth = 4;
+  q.beginPath(); q.arc(128, 128, 91, 0, Math.PI * 2); q.stroke();
+  // Character - larger, more visible at distance
+  q.fillStyle = ink; q.textAlign = 'center'; q.textBaseline = 'middle';
+  // Bold font, larger size for 3D visibility
+  q.font = '700 144px "KaiTi","STKaiti","SimSun","Microsoft YaHei",serif';
+  q.fillText(ch, 128, 142);
+  var m = new THREE.MeshStandardMaterial({ map: new THREE.CanvasTexture(cv), metalness: 0.02, roughness: 0.38, envMapIntensity: 0.6 });
+  pieceMatCache[key] = m;
+  return m;
+}
+
       for (var ci = 0; ci < 9; ci++) { put(ci, 0, backB[ci], false); put(ci, 9, backR[ci], true); }
       put(1, 2, '砲', false); put(7, 2, '砲', false);
       put(1, 7, '炮', true); put(7, 7, '炮', true);
       [0, 2, 4, 6, 8].forEach(function (cc) { put(cc, 3, '卒', false); put(cc, 6, '兵', true); });
-      grp.name = 'XiangqiBoard';
-      grp.userData.boardId = 'xiangqi';
-      return station;
-    })();
+      // Redesigned put function using 3D pieces
+// Wraps putPiece3D with piece type mapping based on character
+function put(col, row, ch, red) {
+  // Map xiangqi characters to piece types
+  var pieceType;
+  var kingChars = ['將', '帥'];
+  var advisorChars = ['士', '仕'];
+  var guardChars = ['象', '相'];
+  var rookChars = ['車', '炮'];
+  
+  if (kingChars.includes(ch)) pieceType = 'king';
+  else if (advisorChars.includes(ch)) pieceType = 'advisor';
+  else if (guardChars.includes(ch)) pieceType = 'guard';
+  else if (rookChars.includes(ch)) pieceType = 'rook';
+  else pieceType = 'advisor'; // default for马/馬
+  
+  return putPiece3D(col, row, ch, red, pieceType);
+    }
+    grp.name = 'XiangqiBoard';
+    grp.userData.boardId = 'xiangqi';
+    return station;
+  })();
 
     // ── BÀN CỜ VÂY (góc trên-phải) ───────────────────────────────────────
     var GO_CX = BOARD_DEFS.go.cx, GO_CZ = BOARD_DEFS.go.cz;
@@ -1300,7 +1441,7 @@ var Scene3D = (function () {
 
   function buildMotes() {
     try {
-      var N = 28, arr = new Float32Array(N * 3);
+      var N = 48, arr = new Float32Array(N * 3);
       moteVel = [];
       for (var i = 0; i < N; i++) {
         var a = Math.random() * Math.PI * 2, r = 1.2 + Math.random() * 6.0;
@@ -1332,6 +1473,14 @@ var Scene3D = (function () {
   function shake(amp) { shakeAmp = Math.max(shakeAmp, amp); shakeT = 0.35; }
 
   function updateFX(dt) {
+    // đèn lồng nhấp nháy như nến (siêu cấp: khuôn viên sống động)
+    if (lanterns && lanterns.length) {
+      var tn = performance.now() * 0.001;
+      for (var li = 0; li < lanterns.length; li++) {
+        var L = lanterns[li];
+        L.light.intensity = L.base * (0.82 + 0.18 * Math.sin(tn * 2.3 + L.ph) * Math.sin(tn * 5.7 + L.ph * 1.7));
+      }
+    }
     //火花
     for (var i = sparks.length - 1; i >= 0; i--) {
       var s = sparks[i];
@@ -1759,7 +1908,7 @@ var Scene3D = (function () {
     hemi = new THREE.HemisphereLight(0xbfd0e8, 0x35291e, 0.52);
     scene.add(hemi);
 
-    keyLight = new THREE.DirectionalLight(0xfff0d8, 1.95);
+    keyLight = new THREE.DirectionalLight(0xffedd0, 2.25);
     keyLight.position.set(-6.5, 11, 5.5);
     keyLight.castShadow = true;
     var sm = Math.min(window.innerWidth, window.innerHeight) < 720 ? 2048 : 4096;
@@ -1769,14 +1918,14 @@ var Scene3D = (function () {
     keyLight.shadow.camera.near = 2; keyLight.shadow.camera.far = 30;
     keyLight.shadow.bias = -0.0002;
     keyLight.shadow.normalBias = 0.015;
-    keyLight.shadow.radius = 3;
+    keyLight.shadow.radius = 4.5;
     scene.add(keyLight); scene.add(keyLight.target);
 
-    fillLight = new THREE.DirectionalLight(0xa9c6ff, 0.55);
+    fillLight = new THREE.DirectionalLight(0xa9c6ff, 0.72);
     fillLight.position.set(7, 5, -6);
     scene.add(fillLight);
 
-    rimLight = new THREE.DirectionalLight(0xffd9a5, 0.80);
+    rimLight = new THREE.DirectionalLight(0xffd9a5, 1.05);
     rimLight.position.set(0, 4, -9);
     scene.add(rimLight);
 
@@ -1798,6 +1947,19 @@ var Scene3D = (function () {
         scene.add(L); scene.add(L.target);
       });
     } catch (e) { /* spot gobo không hỗ trợ -> bỏ qua */ }
+
+    // đèn lồng ấm: 2 PointLight nhấp nháy nhẹ quanh khuôn viên (siêu cấp: không khí sống động)
+    try {
+      lanterns = [];
+      var lp = [[-5.6, 2.6, -3.4, 0xffb46a], [5.9, 2.9, 3.9, 0xff9a55]];
+      lp.forEach(function (q) {
+        var pl = new THREE.PointLight(q[3], 0.85, 11, 2);
+        pl.position.set(q[0], q[1], q[2]);
+        pl.castShadow = false;
+        scene.add(pl);
+        lanterns.push({ light: pl, base: 0.85, ph: Math.random() * 6.28 });
+      });
+    } catch (e) { /* bỏ qua nếu lỗi */ }
 
     // environment (PMREM): phòng studio HDRI chuẩn của three (RoomEnvironment)
     // cho kim loại/gỗ phản chiếu thật; fallback về env canvas nếu lỗi.
