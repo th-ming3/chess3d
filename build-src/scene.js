@@ -1173,80 +1173,13 @@ var pieceMatCache = {};
 // Parameters: col, row, ch (character), red (color), pieceType ('king'|'advisor'|'guard'|'rook')
 function putPiece3D(col, row, ch, red, pieceType) {
   var x = gx0 + col * xqCell, z = gz0 + row * xqCell;
-  var pg = new THREE.Group();
+  var kindOf = { king: 'K', advisor: 'G', guard: 'E', rook: 'R', horse: 'N', cannon: 'C', pawn: 'P' };
+  var kind = kindOf[pieceType] || 'G';
+  var pg = PiecesLathe.xqPiece(kind, ch, red);
   pg.position.set(x, BOARD_Y, z);
   pg.rotation.y = (((col * 7 + row * 13) % 5) - 2) * 0.025;
-  
-  var body, rim, face, extra;
-  
-  if (pieceType === 'king') {
-    body = new THREE.Mesh(kingGeo, pieceSideMat);
-    body.castShadow = true; body.receiveShadow = true;
-    pg.add(body);
-    rim = new THREE.Mesh(pieceRimGeo, pieceGoldMat);
-    rim.rotation.x = Math.PI / 2;
-    rim.position.y = 0.22;
-    rim.castShadow = true;
-    pg.add(rim);
-    face = new THREE.Mesh(pieceFaceGeo, pieceCharMat(ch, red));
-    face.rotation.x = -Math.PI / 2;
-    face.position.y = 0.225;
-    face.receiveShadow = true;
-    pg.add(face);
-    extra = new THREE.Mesh(kingCrossGeo, pieceSideMat);
-    extra.position.y = 0.29;
-    extra.castShadow = true;
-    pg.add(extra);
-  } else if (pieceType === 'advisor') {
-    body = new THREE.Mesh(advisorGeo, pieceSideMat);
-    body.castShadow = true; body.receiveShadow = true;
-    pg.add(body);
-    rim = new THREE.Mesh(pieceRimGeo, pieceGoldMat);
-    rim.rotation.x = Math.PI / 2;
-    rim.position.y = 0.18;
-    rim.castShadow = true;
-    pg.add(rim);
-    face = new THREE.Mesh(pieceFaceGeo, pieceCharMat(ch, red));
-    face.rotation.x = -Math.PI / 2;
-    face.position.y = 0.185;
-    face.receiveShadow = true;
-    pg.add(face);
-  } else if (pieceType === 'guard') {
-    body = new THREE.Mesh(advisorGeo, pieceSideMat);
-    body.castShadow = true; body.receiveShadow = true;
-    pg.add(body);
-    rim = new THREE.Mesh(pieceRimGeo, pieceGoldMat);
-    rim.rotation.x = Math.PI / 2;
-    rim.position.y = 0.18;
-    rim.castShadow = true;
-    pg.add(rim);
-    face = new THREE.Mesh(pieceFaceGeo, pieceCharMat(ch, red));
-    face.rotation.x = -Math.PI / 2;
-    face.position.y = 0.185;
-    face.receiveShadow = true;
-    pg.add(face);
-  } else if (pieceType === 'rook') {
-    body = new THREE.Mesh(rookGeo, pieceSideMat);
-    body.castShadow = true; body.receiveShadow = true;
-    pg.add(body);
-    rim = new THREE.Mesh(pieceRimGeo, pieceGoldMat);
-    rim.rotation.x = Math.PI / 2;
-    rim.position.y = 0.25;
-    rim.castShadow = true;
-    pg.add(rim);
-    extra = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.06), pieceSideMat);
-    extra.position.y = 0.31;
-    extra.castShadow = true;
-    pg.add(extra);
-    face = new THREE.Mesh(pieceFaceGeo, pieceCharMat(ch, red));
-    face.rotation.x = -Math.PI / 2;
-    face.position.y = 0.255;
-    face.receiveShadow = true;
-    pg.add(face);
-  }
-  
   grp.add(pg);
-  var ao = new THREE.Mesh(new THREE.CircleGeometry(0.18, 32), aoMat);
+  var ao = new THREE.Mesh(new THREE.CircleGeometry(0.2, 32), aoMat);
   ao.rotation.x = -Math.PI / 2; ao.position.set(x, BOARD_Y + 0.0012, z);
   grp.add(ao);
 }
@@ -1284,19 +1217,15 @@ function pieceCharMat(ch, red) {
       // Redesigned put function using 3D pieces
 // Wraps putPiece3D with piece type mapping based on character
 function put(col, row, ch, red) {
-  // Map xiangqi characters to piece types
   var pieceType;
-  var kingChars = ['將', '帥'];
-  var advisorChars = ['士', '仕'];
-  var guardChars = ['象', '相'];
-  var rookChars = ['車', '炮'];
-  
-  if (kingChars.includes(ch)) pieceType = 'king';
-  else if (advisorChars.includes(ch)) pieceType = 'advisor';
-  else if (guardChars.includes(ch)) pieceType = 'guard';
-  else if (rookChars.includes(ch)) pieceType = 'rook';
-  else pieceType = 'advisor'; // default for马/馬
-  
+  if ('將帥'.indexOf(ch) >= 0) pieceType = 'king';
+  else if ('士仕'.indexOf(ch) >= 0) pieceType = 'advisor';
+  else if ('象相'.indexOf(ch) >= 0) pieceType = 'guard';
+  else if ('車'.indexOf(ch) >= 0) pieceType = 'rook';
+  else if ('馬'.indexOf(ch) >= 0) pieceType = 'horse';
+  else if ('炮砲'.indexOf(ch) >= 0) pieceType = 'cannon';
+  else if ('卒兵'.indexOf(ch) >= 0) pieceType = 'pawn';
+  else pieceType = 'advisor';
   return putPiece3D(col, row, ch, red, pieceType);
     }
     grp.name = 'XiangqiBoard';
@@ -1340,19 +1269,18 @@ function put(col, row, ch, red) {
       var whiteMat = new THREE.MeshPhysicalMaterial({ color: 0xefeade, metalness: 0.0, roughness: 0.28, clearcoat: 0.55, clearcoatRoughness: 0.2, envMapIntensity: 0.85 });
       var stAoGeo = new THREE.CircleGeometry(0.126, 22);
       var goHalf = (18 * goCell) / 2;
+      var goB = [[3, 3], [4, 5], [5, 4], [2, 7], [15, 15], [14, 13], [13, 14], [16, 11], [9, 3], [10, 4], [7, 9], [11, 10], [3, 15], [4, 14], [16, 16], [8, 12], [12, 6]];
+      var goW = [[4, 4], [3, 5], [15, 4], [16, 3], [15, 16], [16, 14], [8, 3], [7, 4], [10, 9], [9, 10], [8, 15], [9, 14], [3, 9], [4, 8], [16, 9], [12, 13], [6, 3]];
       function stone(col, row, black) {
         var x = -goHalf + col * goCell, z = -goHalf + row * goCell;
-        var m = new THREE.Mesh(stoneGeo, black ? blackMat : whiteMat);
-        m.scale.set(1, 0.46, 1);
-        m.position.set(x, BOARD_Y + 0.108 * 0.46 * 0.88, z);
-        m.castShadow = true; m.receiveShadow = true;
+        var m = PiecesLathe.goStone(black);
+        m.position.set(x, BOARD_Y, z);
+        m.rotation.y = ((col * 5 + row * 3) % 7) * 0.4;
         grp.add(m);
         var ao = new THREE.Mesh(stAoGeo, aoMat);
         ao.rotation.x = -Math.PI / 2; ao.position.set(x, BOARD_Y + 0.0012, z);
         grp.add(ao);
       }
-      var goB = [[3, 3], [4, 5], [5, 4], [2, 7], [15, 15], [14, 13], [13, 14], [16, 11], [9, 3], [10, 4], [7, 9], [11, 10], [3, 15], [4, 14], [16, 16], [8, 12], [12, 6]];
-      var goW = [[4, 4], [3, 5], [15, 4], [16, 3], [15, 16], [16, 14], [8, 3], [7, 4], [10, 9], [9, 10], [8, 15], [9, 14], [3, 9], [4, 8], [16, 9], [12, 13], [6, 3]];
       goB.forEach(function (p) { stone(p[0], p[1], true); });
       goW.forEach(function (p) { stone(p[0], p[1], false); });
       grp.name = 'GoBoard';
@@ -1405,21 +1333,17 @@ function put(col, row, ch, red) {
       }
       function putX(col, row, rot) {
         var x = -caroHalf + col * caroCell, z = -caroHalf + row * caroCell;
-        var pg = new THREE.Group();
-        pg.position.set(x, BOARD_Y + 0.027, z);
+        var pg = PiecesLathe.caroX();
+        pg.position.set(x, BOARD_Y, z);
         pg.rotation.y = (rot || 0);
-        var b1 = new THREE.Mesh(barGeo, xMat); b1.rotation.y = Math.PI / 4; b1.castShadow = true; pg.add(b1);
-        var b2 = new THREE.Mesh(barGeo, xMat); b2.rotation.y = -Math.PI / 4; b2.castShadow = true; pg.add(b2);
         grp.add(pg);
         cAo(x, z);
       }
       function putO(col, row) {
         var x = -caroHalf + col * caroCell, z = -caroHalf + row * caroCell;
-        var m = new THREE.Mesh(ringGeo, oMat);
-        m.rotation.x = Math.PI / 2;
-        m.position.set(x, BOARD_Y + 0.036, z);
-        m.castShadow = true; m.receiveShadow = true;
-        grp.add(m);
+        var pg = PiecesLathe.caroO();
+        pg.position.set(x, BOARD_Y, z);
+        grp.add(pg);
         cAo(x, z);
       }
       var xs = [[7, 7], [6, 6], [8, 6], [7, 5], [5, 8], [9, 8], [4, 4], [10, 4], [7, 10], [5, 5], [9, 9], [3, 9]];

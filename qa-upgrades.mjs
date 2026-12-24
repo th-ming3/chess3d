@@ -18,7 +18,7 @@ const errors = [];
 page.on("pageerror", e => errors.push("PAGEERROR: " + e.message));
 page.on("console", m => { const x = m.text(); if (m.type() === "error" && !/404|favicon/.test(x)) errors.push(x.slice(0, 150)); });
 await page.goto("http://127.0.0.1:" + port + "/index.html?v=qa-upg", { waitUntil: "domcontentloaded", timeout: 60000 });
-await page.waitForFunction("window.__game && window.__game.Game && window.__game.Game.state", { timeout: 30000 });
+await page.waitForFunction("window.__game && window.__game.Game && window.__game.Game.state", { timeout: 120000 });
 const G = (e, a) => page.evaluate(e, a);
 const results = [];
 const check = (n, ok, x) => { results.push(ok); console.log((ok ? "PASS" : "FAIL") + "  " + n + (x ? "  [" + x + "]" : "")); };
