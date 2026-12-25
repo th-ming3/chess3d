@@ -6,6 +6,8 @@ const fakeReqs = [];
 const fake = http.createServer((req, res) => {
   let b = ""; req.on("data", c => b += c); req.on("end", () => {
     let body = null; try { body = JSON.parse(b); fakeReqs.push(body); } catch (e) {}
+    // model treo: nhận request nhưng không bao giờ trả lời
+    if (body && body.model === "fake-hang") { fakeReqs.push(body); return; }
     res.writeHead(200, { "Content-Type": "application/json" });
     // model giả lập cho test nối tiếp khi finish_reason = length
     if (body && body.model === "fake-cont" && body.messages.length <= 2) {
@@ -44,6 +46,7 @@ const l2 = await G(() => ({ keyGone: !document.getElementById("llmKey"), urlGone
 check("L2 panel không còn chỗ nhập key/url", l2.keyGone && l2.urlGone);
 await sleep(700);
 const proxy = await G(() => window.LLMBattle.isProxyOK());
+await G(() => window.LLMBattle.__test && window.LLMBattle.__test.setIdleMs(2500));
 check("L3 proxy /__llm được phát hiện", proxy === true, String(proxy));
 await G(() => window.LLMBattle.setCfg({ prov: "custom", url: "http://127.0.0.1:8767/v1/chat/completions", key: "test-key", modelW: "fake-w", modelB: "fake-b", speed: 0.3 }));
 const started = await G(() => { window.LLMBattle.start(); return window.LLMBattle.isRunning(); });
@@ -86,6 +89,39 @@ const beforeCont = fakeReqs.length;
 const contRes = await G(() => window.LLMBattle.pickMove(window.__game.Game.state, "tb", window.__game.Game.history));
 const contReqs = fakeReqs.slice(beforeCont);
 check("L8b hết token → tự nối tiếp rồi chốt MOVE", !!(contRes && contRes.move) && contReqs.length === 2 && contReqs[1].messages.length === 4 && /Tiếp tục|tiếp tục/.test(contReqs[1].messages[3].content), "reqs=" + contReqs.length + " san=" + (contRes && contRes.san));
+// L8d: API treo (không trả lời) → watchdog hủy sau IDLE, thử lại rồi máy dự phòng đi, không kẹt mãi
+await G(() => window.LLMBattle.pause());
+await G(() => window.LLMBattle.setCfg({ prov: "custom", url: "http://127.0.0.1:8767/v1/chat/completions", key: "test-key", modelW: "fake-hang", modelB: "fake-hang" }));
+await G(() => window.LLMBattle.reset());
+const h9 = await G(() => window.__game.Game.history.length);
+const hangBefore = fakeReqs.length;
+await G(() => window.LLMBattle.start());
+let hangHist = h9, hangMs = 0;
+for (let i = 0; i < 120; i++) { hangHist = await G(() => window.__game.Game.history.length); if (hangHist > h9) { hangMs = i * 500; break; } await sleep(500); }
+const hangSt = await G(() => document.getElementById("llmStatus").textContent);
+const hangCount = fakeReqs.length - hangBefore;
+check("L8d API treo → watchdog hủy, thử lại, dự phòng đi (không kẹt)", hangHist > h9 && /dự phòng|du phong/i.test(hangSt) && hangCount >= 1, "hist " + h9 + "→" + hangHist + " ~" + hangMs + "ms reqs=" + hangCount + " | " + hangSt.slice(0, 60));
+await G(() => window.LLMBattle.pause());
+await G(() => window.LLMBattle.pause());
+// L8e: pause khi đang chờ API treo → hủy ngay, không chờ watchdog
+await G(() => window.LLMBattle.setCfg({ prov: "custom", url: "http://127.0.0.1:8767/v1/chat/completions", key: "test-key", modelW: "fake-hang", modelB: "fake-hang" }));
+await G(() => window.LLMBattle.reset());
+const h10 = await G(() => window.__game.Game.history.length);
+await G(() => window.LLMBattle.start());
+await sleep(1200);
+const tP = Date.now();
+await G(() => window.LLMBattle.pause());
+await sleep(600);
+const h11 = await G(() => window.__game.Game.history.length);
+const pauseOk = await G(() => window.LLMBattle.isRunning()) === false;
+// sau khi pause, khởi động lại với model thường → ván đi tiếp được (không bị kẹt trạng thái)
+await G(() => window.LLMBattle.setCfg({ prov: "custom", url: "http://127.0.0.1:8767/v1/chat/completions", key: "test-key", modelW: "fake-w", modelB: "fake-b" }));
+await G(() => window.LLMBattle.start());
+let h12 = h11;
+for (let i = 0; i < 30; i++) { h12 = await G(() => window.__game.Game.history.length); if (h12 > h11) break; await sleep(500); }
+await G(() => window.LLMBattle.pause());
+check("L8e pause giữa lúc API treo → hủy ngay, chạy lại ván tiếp tục", pauseOk && h11 === h10 && h12 > h11, "pauseMs=" + (Date.now() - tP) + " hist " + h10 + "→" + h11 + "→" + h12);
+
 // L8c: UI nâng cấp — checkbox trợ lý engine + khung phân tích + timer function
 const uiUp = await G(() => ({ hint: !!document.getElementById("llmHint"), analysisGone: !document.getElementById("llmAnalysis"), hintOn: window.LLMBattle.getCfg().hint !== false, provs: Object.keys(window.LLMBattle.providers).join(",") }));
 check("L8c UI gọn: hint engine + bỏ khung phân tích + đủ provider backend", uiUp.hint && uiUp.analysisGone && uiUp.hintOn && /deepseek/.test(uiUp.provs) && /groq/.test(uiUp.provs) && /xai/.test(uiUp.provs) && /kiosapi/.test(uiUp.provs) && /beeknoee/.test(uiUp.provs) && /kilo/.test(uiUp.provs) && /rexihub/.test(uiUp.provs), uiUp.provs);

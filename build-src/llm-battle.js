@@ -49,7 +49,7 @@ var LLMBattle = (function () {
   };
 
   var cfg = { prov: 'groq', provW: 'groq', provB: 'gemini', key: '', url: '', modelW: 'openai/gpt-oss-120b', modelB: 'gemini-3.1-flash-lite', hint: true };
-  var running = false, pendingSteps = 0;
+  var running = false, pendingSteps = 0, activeCtl = null;
   var proxyOK = false;
   var presetHasKey = {};   // server local báo provider nào đã có key preset (chỉ true/false, không lộ key)
   var el = {};
@@ -82,6 +82,26 @@ var LLMBattle = (function () {
     e.fatal = (status === 400 || status === 401 || status === 403 || status === 404);
     return e;
   }
+  function mkTimeout(ms) {
+    var e = new Error('API không phản hồi sau ' + Math.round(ms / 1000) + 's');
+    e.timeout = true;
+    e.fatal = false;
+    return e;
+  }
+  // Gọi fetch kèm watchdog: controller do pickMove giữ để pause() hủy ngay.
+  function timedFetch(url, init, ctl, ms) {
+    if (ctl) init.signal = ctl.signal;
+    var h = setTimeout(function () {
+      try { if (ctl && !ctl.signal.aborted) ctl.abort(mkTimeout(ms)); } catch (_) {}
+    }, ms);
+    return fetch(url, init).then(function (r) {
+      return r.text().then(function (t) { clearTimeout(h); return { ok: r.ok, status: r.status, text: t }; });
+    }, function (e) {
+      clearTimeout(h);
+      if (ctl && ctl.signal && ctl.signal.aborted && ctl.signal.reason && ctl.signal.reason.timeout) throw ctl.signal.reason;
+      throw e;
+    });
+  }
   function parseContent(text) {
     var j = JSON.parse(text);
     var t = '';
@@ -99,9 +119,12 @@ var LLMBattle = (function () {
     return { text: String(t).trim(), tokens: tok, finish: fin };
   }
 
-  // Model được suy nghĩ bao lâu cũng được: KHÔNG timeout phía client,
   // max_tokens rộng để model phân tích sâu rồi chốt nước đi mạnh nhất.
   var MAX_TOKENS = 4096;
+  // Watchdog: API có thể treo vô hạn (không trả byte nào). Không cắt lời model
+  // đang suy nghĩ mà chỉ hủy request kẹt sau ngần này giây im lặng, rồi thử lại.
+  var LLM_IDLE_MS = 180000;
+  function __setIdleMs(ms) { LLM_IDLE_MS = Math.max(50, +ms || 180000); }
 
   function callLLM(messages, opts) {
     var provId = opts.provider || cfg.prov || 'openrouter';
@@ -120,37 +143,39 @@ var LLMBattle = (function () {
     function needMinimal(text) {
       return !opts.minimal && /temperature|max_tokens|max_completion_tokens|unsupported/i.test(String(text || ''));
     }
-    function viaProxy(proxyBody) {
-      return fetch('__llm', {
+    function viaProxy(proxyBody, ctl) {
+      return timedFetch('__llm', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(proxyBody)
-      }).then(function (r) { return r.json(); }).then(function (j2) {
+      }, ctl, LLM_IDLE_MS).then(function (resp) {
+        var j2;
+        try { j2 = JSON.parse(resp.text); } catch (e) { throw mkErr(resp.status || 502, resp.text); }
         if (j2.error) throw new Error('Proxy: ' + j2.error);
         if (j2.status >= 400) {
-          if (j2.status === 400 && needMinimal(j2.text)) return callLLM(messages, { model: opts.model, provider: provId, minimal: true });
+          if (j2.status === 400 && needMinimal(j2.text)) return callLLM(messages, { model: opts.model, provider: provId, minimal: true, ctl: ctl });
           throw mkErr(j2.status, j2.text);
         }
         return parseContent(j2.text);
       });
     }
+    var ctl = opts.ctl || null;
     if (proxyOK && provId !== 'custom' && presetHasKey[provId] && presetHasKey[provId].hasKey) {
-      return viaProxy({ provider: provId, headers: headers, body: body });
+      return viaProxy({ provider: provId, headers: headers, body: body }, ctl);
     }
-    return fetch(url, {
+    return timedFetch(url, {
       method: 'POST',
       headers: Object.assign({ 'Content-Type': 'application/json' }, headers),
       body: body
-    }).then(function (r) {
-      return r.text().then(function (text) {
-        if (!r.ok) {
-          if (r.status === 400 && needMinimal(text)) return callLLM(messages, { model: opts.model, provider: provId, minimal: true });
-          throw mkErr(r.status, text);
-        }
-        return parseContent(text);
-      });
+    }, ctl, LLM_IDLE_MS).then(function (resp) {
+      if (!resp.ok) {
+        if (resp.status === 400 && needMinimal(resp.text)) return callLLM(messages, { model: opts.model, provider: provId, minimal: true, ctl: ctl });
+        throw mkErr(resp.status, resp.text);
+      }
+      return parseContent(resp.text);
     }, function (netErr) {
+      if (netErr && netErr.timeout) throw netErr;
       if (!proxyOK) return Promise.reject(netErr instanceof TypeError ? new Error('Không gọi được API (mạng/CORS)') : netErr);
-      return viaProxy({ url: url, headers: headers, body: body });
+      return viaProxy({ url: url, headers: headers, body: body }, ctl);
     });
   }
 
@@ -315,6 +340,8 @@ var LLMBattle = (function () {
     var depth = diff === 'de' ? 2 : diff === 'kho' ? 4 : 3;
     var t0 = Date.now();
     var lastBad = null;
+    var ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    activeCtl = ctl;
 
     // Trợ lý engine: gợi ý nhanh nước mạnh nhất (350ms) để model cân nhắc — model vẫn tự quyết.
     var hintMove = null;
@@ -330,12 +357,12 @@ var LLMBattle = (function () {
       } catch (e) { hintMove = null; }
     }
 
-    function runAttempt(n, cont, msgs, totTok) {
+    function runAttempt(n, cont, msgs, totTok, ctl) {
       if (n >= 3) { stopThink(); return fallback(state, depth, 'hết 3 lượt thử'); }
       if (cont === 0) msgs = buildMessages(state, list, hist, turn, lastBad, hintMove);
       var label = model + ' (' + sideName + ')' + (n ? ' · lần ' + (n + 1) + '/3' : '') + (cont ? ' · suy nghĩ tiếp ' + cont + '/2' : '');
       startThink(label);
-      return callLLM(msgs, { model: model, provider: provSide, temperature: n === 0 ? 0.25 : 0.1, maxTokens: MAX_TOKENS }).then(function (res) {
+      return callLLM(msgs, { model: model, provider: provSide, temperature: n === 0 ? 0.25 : 0.1, maxTokens: MAX_TOKENS, ctl: ctl }).then(function (res) {
         var tok = totTok + (res.tokens || 0);
         // Hết token giữa chừng → cho model nói tiếp thay vì bỏ (suy nghĩ lâu hơn, chốt được nước đi)
         if (res.finish === 'length' && cont < 2) {
@@ -344,7 +371,7 @@ var LLMBattle = (function () {
             { role: 'assistant', content: partial },
             { role: 'user', content: 'Bạn đã chạm giới hạn độ dài. Hãy tiếp tục phân tích nếu còn dở và CHỐT NGAY bằng dòng cuối: MOVE: <nước đi trong danh sách>.' }
           ]);
-          return runAttempt(n, cont + 1, contMsgs, tok);
+          return runAttempt(n, cont + 1, contMsgs, tok, ctl);
         }
         var hit = matchAnswer(res.text, list);
         if (hit) {
@@ -357,8 +384,9 @@ var LLMBattle = (function () {
         }
         lastBad = String(res.text).slice(0, 60);
         setStatus('', model + ' trả lời ngoài danh sách, hỏi lại (' + (n + 1) + '/3)…');
-        return runAttempt(n + 1, 0, null, 0);
+        return runAttempt(n + 1, 0, null, 0, ctl);
       }, function (err) {
+        if (ctl && ctl.signal && ctl.signal.aborted && !(err && err.timeout)) return null; // người dùng bấm Dừng
         if (err && err.fatal) {
           stopThink();
           setStatus('err', model + ': ' + err.message + ' → máy dự phòng.');
@@ -369,11 +397,12 @@ var LLMBattle = (function () {
           setStatus('err', 'Không gọi được ' + model + ' (' + String((err && err.message) || err).slice(0, 90) + ') → máy dự phòng.');
           return fallback(state, depth, 'loi mang');
         }
-        setStatus('', 'Lỗi kết nối — thử lại (' + (n + 1) + '/3)…');
-        return runAttempt(n + 1, 0, null, 0);
+        var why = err && err.timeout ? 'API treo quá ' + Math.round(LLM_IDLE_MS / 1000) + 's' : 'Lỗi kết nối';
+        setStatus('', why + ' — thử lại (' + (n + 1) + '/3)…');
+        return runAttempt(n + 1, 0, null, 0, ctl);
       });
     }
-    return runAttempt(0, 0, null, 0);
+    return runAttempt(0, 0, null, 0, ctl).then(function (r) { if (activeCtl === ctl) activeCtl = null; return r; }, function (e) { if (activeCtl === ctl) activeCtl = null; throw e; });
   }
 
   /* ---------------- panel ---------------- */
@@ -567,6 +596,7 @@ var LLMBattle = (function () {
   }
   function pause() {
     running = false; pendingSteps = 0; stopThink();
+    if (activeCtl && !activeCtl.signal.aborted) { try { activeCtl.abort(); } catch (_) {} } activeCtl = null;
     var g = G(); if (g && g.cancelAI) g.cancelAI();
     updButtons(); setStatus('', 'Đã dừng.');
   }
@@ -612,6 +642,6 @@ var LLMBattle = (function () {
     maxTokens: function () { return MAX_TOKENS; },
     isProxyOK: function () { return proxyOK; },
     presetHasKey: function () { return presetHasKey; },
-    providers: PROVIDERS
+    __test: { setIdleMs: __setIdleMs, idleMs: function () { return LLM_IDLE_MS; } }, providers: PROVIDERS
   };
 })();
