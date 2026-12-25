@@ -261,19 +261,27 @@ select.llm-in option{ color:var(--txt); background:var(--surface-2); }
 
 /* ---------- responsive ---------- */
 @media (max-width:980px){
-  #panel{ top:auto; left:12px; right:12px; bottom:12px; width:auto; max-height:46vh; }
   #brand{ top:14px; left:16px; }
   #brand h1{ font-size:17px; }
   #brand .logo{ width:36px; height:36px; font-size:20px; }
   #brand p,#hint{ display:none; }
-  .moves-card{ min-height:90px; }
   .modal-card{ padding:18px 16px; }
-  #boardDock{ left:12px; right:12px; bottom:auto; top:62px; justify-content:center; overflow-x:auto; }
+
+  #boardDock{ left:12px; right:12px; bottom:auto; top:60px; justify-content:center; overflow-x:auto; }
   #boardDock button{ padding:8px 10px; font-size:11.5px; }
-}
-@media (max-width:560px){
-  #panel{ max-height:42vh; }
+
+  /* bottom sheet: panel gọn ở đáy, camera tự bù chiều cao panel để bàn cờ nằm trọn vùng trên */
+  #panel{ top:auto; left:12px; right:12px; bottom:12px; width:auto; max-height:42vh; padding:8px; gap:8px; }
+  .card{ padding:12px; }
   .moves-card{ display:none; }
+  #capCard{ display:none; }
+  #clocks{ top:auto; bottom:calc(42vh + 22px); }
+}
+@media (max-width:640px){
+  .seg{ gap:5px; }
+  .seg button{ height:32px; font-size:11.5px; }
+  .btns button,.btnrow button,.llm-in{ height:32px; }
+  .label{ margin-bottom:7px; }
 }
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext x='50' y='80' font-size='84' text-anchor='middle' fill='%23d9b36a'%3E%E2%99%9E%3C/text%3E%3C/svg%3E">
@@ -316,7 +324,7 @@ select.llm-in option{ color:var(--txt); background:var(--surface-2); }
     </div>
   </section>
 
-  <section class="card">
+  <section class="card" id="capCard">
     <div class="label">Quân ăn được</div>
     <div class="tray"><span class="cap-label">Trắng ăn:</span><div id="capW" class="chips"><em>—</em></div></div>
     <div class="tray"><span class="cap-label">Đen ăn:</span><div id="capB" class="chips b"><em>—</em></div></div>
@@ -16105,9 +16113,45 @@ function put(col, row, ch, red) {
     var inset = panelInsetPx();
     return (inset / W) * radius * TAN_HALF_FOV * (W / H);
   }
-  function viewTarget(cx, cz, radius, theta, ty) {
+  // Panel dạng bottom sheet (màn hẹp): trả về chiều cao panel đang che đáy khung.
+  function panelBottomInsetPx() {
+    try {
+      var p = document.getElementById('panel');
+      if (!p) return 0;
+      var r = p.getBoundingClientRect();
+      var W = window.innerWidth, H = window.innerHeight;
+      if (r.width < W * 0.55 || r.height < 40) return 0;
+      if (r.top > H * 0.35) return Math.max(0, H - r.top);
+    } catch (e) {}
+    return 0;
+  }
+  // Dock trên cùng (màn hẹp): trả về đáy dock để chừa lề trên cho cảnh.
+  function topInsetPx() {
+    try {
+      var dk = document.getElementById('boardDock');
+      if (!dk) return 0;
+      var r = dk.getBoundingClientRect();
+      var W = window.innerWidth, H = window.innerHeight;
+      if (r.width > W * 0.5 && r.top < H * 0.25) return Math.max(0, r.bottom + 6);
+    } catch (e) {}
+    return 0;
+  }
+  function viewTarget(cx, cz, radius, theta, ty, phi) {
     var sh = focusShiftFor(radius, theta);
-    return { tx: cx + Math.cos(theta) * sh, ty: ty, tz: cz - Math.sin(theta) * sh, shift: sh };
+    var tx = cx + Math.cos(theta) * sh, tz = cz - Math.sin(theta) * sh, outTy = ty;
+    var insB = panelBottomInsetPx(), insT = topInsetPx();
+    if (insB > 0 || insT > 0) {
+      var H = Math.max(1, window.innerHeight);
+      var ph = (phi === undefined || phi === null) ? (camT ? camT.phi : 0.9) : phi;
+      // Dịch camera + điểm nhìn theo trục dọc màn hình để cảnh nằm giữa khoảng trống giữa dock trên và panel dưới.
+      var shV = ((insB - insT) / H) * radius * TAN_HALF_FOV;
+      var sp2 = Math.sin(ph), cp2 = Math.cos(ph), st2 = Math.sin(theta), ct2 = Math.cos(theta);
+      var dx = st2 * cp2, dy = sp2, dz = ct2 * cp2;
+      var rx = dz, rz = -dx, rl = Math.hypot(rx, rz) || 1; rx /= rl; rz /= rl;
+      var ux = rz * dy, uy = rx * dz - rz * dx, uz = -rx * dy;
+      tx -= ux * shV; outTy -= uy * shV; tz -= uz * shV;
+    }
+    return { tx: tx, ty: outTy, tz: tz, shift: sh };
   }
   var _tmpCam = null;
   function overviewFit(theta, phi) {
@@ -16120,11 +16164,18 @@ function put(col, row, ch, red) {
     var bcx = (xmin + xmax) / 2, bcz = (zmin + zmax) / 2;
     var W = Math.max(1, window.innerWidth), H = Math.max(1, window.innerHeight), aspect = W / H;
     var inset = panelInsetPx();
-    var xminN = -1 + 0.045, xmaxN = 1 - 2 * inset / W - 0.045, ymaxN = 0.86;
+    var insetB = panelBottomInsetPx(), insetT = topInsetPx();
+    var xminN = -1 + 0.045, xmaxN = 1 - 2 * inset / W - 0.045;
+    var ymaxN = 0.86, yminN = -0.86;
+    if (insetB > 0 || insetT > 0) {
+      // màn hẹp: cảnh đã dời vào giữa khoảng trống giữa dock và panel → dùng đúng biên khoảng trống đó
+      ymaxN = 1 - 2 * insetT / H - 0.07;
+      yminN = -1 + 2 * insetB / H + 0.07;
+    }
     if (!_tmpCam) _tmpCam = new THREE.PerspectiveCamera(42, 1, 0.1, 300);
     var v = new THREE.Vector3();
     function fits(r) {
-      var t = viewTarget(bcx, bcz, r, theta, 0.4);
+      var t = viewTarget(bcx, bcz, r, theta, 0.4, phi);
       _tmpCam.aspect = aspect; _tmpCam.fov = 42; _tmpCam.updateProjectionMatrix();
       var cp = Math.cos(phi), sp = Math.sin(phi);
       _tmpCam.position.set(t.tx + r * Math.sin(theta) * cp, t.ty + r * sp, t.tz + r * Math.cos(theta) * cp);
@@ -16132,7 +16183,7 @@ function put(col, row, ch, red) {
       _tmpCam.updateMatrixWorld(true);
       for (var xi = 0; xi < 2; xi++) for (var zi = 0; zi < 2; zi++) for (var yi = 0; yi < 2; yi++) {
         v.set(xi ? xmax : xmin, yi ? 1.4 : 0, zi ? zmax : zmin).project(_tmpCam);
-        if (v.x < xminN || v.x > xmaxN || v.y < -ymaxN || v.y > ymaxN || v.z > 1) return false;
+        if (v.x < xminN || v.x > xmaxN || v.y < yminN || v.y > ymaxN || v.z > 1) return false;
       }
       return true;
     }
@@ -16140,19 +16191,48 @@ function put(col, row, ch, red) {
     for (var i = 0; i < 26; i++) { var mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
     return { cx: bcx, cz: bcz, radius: hi };
   }
+  // Màn hẹp (panel bottom sheet / dock trên): tự nới bán kính để cả bàn lọt khoảng trống giữa dock và panel.
+  function boardFitRadius(d, theta, phi, ty) {
+    var W = Math.max(1, window.innerWidth), H = Math.max(1, window.innerHeight), aspect = W / H;
+    var inset = panelInsetPx(), insetB = panelBottomInsetPx(), insetT = topInsetPx();
+    var xminN = -1 + 0.03, xmaxN = 1 - 2 * inset / W - 0.03, ymaxN = 1 - 2 * insetT / H - 0.04, yminN = -1 + 2 * insetB / H + 0.04;
+    if (!_tmpCam) _tmpCam = new THREE.PerspectiveCamera(42, 1, 0.1, 300);
+    var v = new THREE.Vector3();
+    function fits(r) {
+      var t = viewTarget(d.cx, d.cz, r, theta, ty, phi);
+      _tmpCam.aspect = aspect; _tmpCam.fov = 42; _tmpCam.updateProjectionMatrix();
+      var cp = Math.cos(phi), sp = Math.sin(phi);
+      _tmpCam.position.set(t.tx + r * Math.sin(theta) * cp, t.ty + r * sp, t.tz + r * Math.cos(theta) * cp);
+      _tmpCam.lookAt(t.tx, t.ty, t.tz);
+      _tmpCam.updateMatrixWorld(true);
+      for (var xi = 0; xi < 2; xi++) for (var zi = 0; zi < 2; zi++) for (var yi = 0; yi < 2; yi++) {
+        v.set(d.cx + (xi ? d.hw + 0.2 : -(d.hw + 0.2)), yi ? 1.3 : 0, d.cz + (zi ? d.hd + 0.2 : -(d.hd + 0.2))).project(_tmpCam);
+        if (v.x < xminN || v.x > xmaxN || v.y < yminN || v.y > ymaxN || v.z > 1) return false;
+      }
+      return true;
+    }
+    var lo = 4, hi = 80;
+    for (var i = 0; i < 24; i++) { var mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
+    return hi;
+  }
   function computeFocusView(id) {
     if (id === 'overview') {
       var fit = overviewFit(0, 0.92);
       overviewCache = { cx: fit.cx, cz: fit.cz, radius: fit.radius };
-      var t = viewTarget(fit.cx, fit.cz, fit.radius, 0, 0.4);
+      var t = viewTarget(fit.cx, fit.cz, fit.radius, 0, 0.4, 0.92);
       camT.theta = 0; camT.phi = 0.92; camT.radius = fit.radius;
       camT.tx = t.tx; camT.ty = t.ty; camT.tz = t.tz; focus.shift = t.shift;
       return;
     }
     var d = BOARD_DEFS[id];
     var theta = camT.theta;
-    var t2 = viewTarget(d.cx, d.cz, d.radius, theta, d.ty);
-    camT.phi = d.phi; camT.radius = d.radius;
+    var useR = d.radius;
+    if (panelBottomInsetPx() > 0 || topInsetPx() > 0) {
+      var fitR = boardFitRadius(d, theta, d.phi, d.ty);
+      if (fitR > useR) useR = fitR;
+    }
+    var t2 = viewTarget(d.cx, d.cz, useR, theta, d.ty, d.phi);
+    camT.phi = d.phi; camT.radius = useR;
     camT.tx = t2.tx; camT.ty = t2.ty; camT.tz = t2.tz; focus.shift = t2.shift;
   }
   function applyShadowFocus(id) {
@@ -16284,7 +16364,7 @@ function put(col, row, ch, red) {
         ? (overviewCache ? { cx: overviewCache.cx, cz: overviewCache.cz, ty: 0.4 } : null)
         : BOARD_DEFS[focus.id];
       if (fc) {
-        var ft = viewTarget(fc.cx, fc.cz, camT.radius, camT.theta, fc.ty);
+        var ft = viewTarget(fc.cx, fc.cz, camT.radius, camT.theta, fc.ty, camT.phi);
         camT.tx = ft.tx; camT.ty = ft.ty; camT.tz = ft.tz; focus.shift = ft.shift;
       }
     }
