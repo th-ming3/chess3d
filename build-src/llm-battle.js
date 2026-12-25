@@ -491,7 +491,7 @@ var LLMBattle = (function () {
       '<div class="llm-col"><div class="mini">Model Đen</div><select id="llmB" class="llm-in"></select></div>' +
       '</div>' +
 
-      '<div class="llm-row" style="display:flex;align-items:center;gap:8px"><input id="llmHint" type="checkbox" checked><label for="llmHint" class="mini" style="cursor:pointer">Trợ lý engine: gợi ý nước mạnh nhất cho model (chơi mạnh hơn)</label></div>' +
+      '<div class="llm-row llm-check"><input id="llmHint" type="checkbox" checked><label for="llmHint" class="mini">Trợ lý engine: gợi ý nước mạnh nhất cho model</label></div>' +
       '<div class="llm-row btnrow">' +
       '<button id="llmStart" class="primary" type="button">Cho đấu</button>' +
       '<button id="llmStep" type="button">1 nước</button>' +

@@ -76,13 +76,16 @@ var UI = (function () {
       clockModeIx = (clockModeIx + 1) % clockModes.length;
       var cm = clockModes[clockModeIx];
       if (gameRef.setClock) gameRef.setClock(cm[0], cm[1]);
-      $('btnClock').textContent = '⏱ Đồng hồ: ' + cm[2];
+      $('btnClock').textContent = 'Đồng hồ: ' + cm[2];
       AudioFX.ui(); AudioFX.resume();
     });
+    el.btnSound.innerHTML = "<svg viewBox=\"0 0 20 20\" aria-hidden=\"true\"><path d=\"M3 8v4h3l4 3V5L6 8H3z\"/><path d=\"M13 7.5a3.5 3.5 0 0 1 0 5\"/><path d=\"M15.5 5a7 7 0 0 1 0 10\"/></svg>";
+    el.btnSound.setAttribute('aria-label', 'Tắt âm thanh');
     el.btnSound.addEventListener('click', function () {
       var on = !AudioFX.isEnabled();
       AudioFX.setEnabled(on);
-      el.btnSound.textContent = on ? '🔊' : '🔇';
+      el.btnSound.innerHTML = on ? "<svg viewBox=\"0 0 20 20\" aria-hidden=\"true\"><path d=\"M3 8v4h3l4 3V5L6 8H3z\"/><path d=\"M13 7.5a3.5 3.5 0 0 1 0 5\"/><path d=\"M15.5 5a7 7 0 0 1 0 10\"/></svg>" : "<svg viewBox=\"0 0 20 20\" aria-hidden=\"true\"><path d=\"M3 8v4h3l4 3V5L6 8H3z\"/><path d=\"M13.5 8l4 4M17.5 8l-4 4\"/></svg>";
+      el.btnSound.setAttribute('aria-label', on ? 'Tắt âm thanh' : 'Bật âm thanh');
       el.btnSound.classList.toggle('off', !on);
       if (on) { AudioFX.resume(); AudioFX.ui(); }
     });
@@ -203,12 +206,12 @@ var UI = (function () {
 
   function over(st) {
     if (st.winner) {
-      el.overIcon.textContent = '🏆';
+      el.overIcon.textContent = '♔';
       el.overTitle.textContent = (st.winner === 'w' ? 'Trắng' : 'Đen') + ' thắng!';
       el.overReason.textContent = st.reasonVi;
       confetti();
     } else {
-      el.overIcon.textContent = '🤝';
+      el.overIcon.textContent = '½';
       el.overTitle.textContent = 'Hòa!';
       el.overReason.textContent = st.reasonVi;
     }
