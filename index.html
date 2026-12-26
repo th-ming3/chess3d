@@ -12187,7 +12187,8 @@ var Warriors = (function () {
       normalScale: new THREE.Vector2(0.15, 0.15),
       roughnessMap: grimeRoughness(0.24, 0.09),
       clearcoat: 0.34, clearcoatRoughness: 0.22,
-      envMapIntensity: 1.18
+      envMapIntensity: 1.18,
+      emissive: P.team === 'w' ? 0x4a3714 : 0x4a120c, emissiveIntensity: 0.55
     });
   }
 
@@ -12198,7 +12199,8 @@ var Warriors = (function () {
       normalScale: new THREE.Vector2(0.34, 0.34),
       roughnessMap: grimeRoughness(0.28, 0.10),
       clearcoat: 0.38, clearcoatRoughness: 0.24,
-      envMapIntensity: 1.15
+      envMapIntensity: 1.15,
+      emissive: P.team === 'w' ? 0x3a2c12 : 0x3a0f0a, emissiveIntensity: 0.45
     });
   }
 
@@ -12463,7 +12465,28 @@ var Warriors = (function () {
     tr.rotation.x = -Math.PI / 2;
     tr.position.y = 0.005;
     tr.renderOrder = 1;
+    tr.name = 'teamRing';
     fig.add(tr);
+    fig.userData.teamRing = tr;
+    // hai cung năng lượng mảnh xoay quanh đế — màu phe, additive, chỉ sáng nhẹ
+    var arcs = [];
+    var arcCol = new THREE.Color(P.glow).multiplyScalar(2.4);
+    for (var ai = 0; ai < 2; ai++) {
+      var ag = G('auraArc' + r, function () { return new THREE.TorusGeometry(r * 1.44, r * 0.06, 6, 40, Math.PI * 0.66); });
+      var am = new THREE.MeshBasicMaterial({
+        color: arcCol, transparent: true, opacity: 0.0,
+        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+      });
+      var arc = new THREE.Mesh(ag, am);
+      arc.rotation.x = -Math.PI / 2;
+      arc.rotation.z = ai * Math.PI;
+      arc.position.y = 0.007;
+      arc.renderOrder = 2;
+      arc.name = 'auraArc';
+      fig.add(arc);
+      arcs.push(arc);
+    }
+    fig.userData.aura = arcs;
   }
 
   /* ================= MẶT NGƯỜI (dùng chung — thêm cánh mũi/trong tai/khoe) ================= */
@@ -14300,6 +14323,25 @@ function build(type, team) {
     var parts = {};
     spec.fn(fig, P, parts);
     contactShadow(fig, 0.30);
+    // Vua & Hậu: 3 đốm sáng vàng lượn quanh vương miện (màu phe) — điểm nhấn hoàng gia
+    if (type === 'k' || type === 'q') {
+      var motes = [];
+      var mY = type === 'k' ? 0.98 : 0.80;
+      var mR = type === 'k' ? 0.20 : 0.17;
+      for (var mi = 0; mi < 3; mi++) {
+        var ms = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: glowTexture(), color: new THREE.Color(P.glow).multiplyScalar(1.2), transparent: true, opacity: 0.75,
+          blending: THREE.AdditiveBlending, depthWrite: false
+        }));
+        ms.scale.set(0.05, 0.05, 1);
+        ms.position.set(Math.cos(mi * 2.094) * mR, mY, Math.sin(mi * 2.094) * mR);
+        fig.add(ms);
+        motes.push(ms);
+      }
+      fig.userData.motes = motes;
+      fig.userData.moteR = mR; fig.userData.moteY = mY;
+    }
+    fig.userData.teamGlow = P.glow;
     // gộp mesh theo vùng pivot -> giảm mạnh draw call (chống giật)
     mergeByParts(fig, parts);
     // thu thập material để khi chết có thể làm mờ dần
@@ -14310,7 +14352,7 @@ function build(type, team) {
         else if (mats.indexOf(o.material) < 0) mats.push(o.material);
       }
     });
-    fig.userData = { parts: parts, mats: mats, type: type, team: team, h: spec.h };
+    fig.userData = Object.assign({}, fig.userData, { parts: parts, mats: mats, type: type, team: team, h: spec.h });
     return fig;
   }
 
@@ -14667,7 +14709,7 @@ var Scene3D = (function () {
   var overviewCache = null;
 
   // highlight
-  var hlLast = [], hlSel, hlHover, hlCheck, legalPool = [];
+  var hlLast = [], hlSel, hlHover, hlCheck, legalPool = [], lastCheckRing = -9;
   var squaresMesh, groundMesh;
   var sparks = [], rings = [], slashes = [];
   var lanterns = null;
@@ -16640,13 +16682,38 @@ function put(col, row, ch, red) {
   function render(dt) {
     updateCamera(dt);
     updateFX(dt);
+    var now = performance.now(), tsec = now * 0.001;
     // pulse nhẹ cho highlight
     if (hlSel.visible) {
-      var s = 1 + Math.sin(performance.now() * 0.006) * 0.05;
+      var s = 1 + Math.sin(now * 0.006) * 0.05;
       hlSel.scale.set(s, s, 1);
+      hlSel.rotation.z = tsec * 0.9;
+      hlSel.material.opacity = 0.82 + Math.sin(now * 0.006) * 0.14;
     }
-    if (hlCheck.visible)
-      hlCheck.material.opacity = 0.28 + Math.sin(performance.now() * 0.01) * 0.14;
+    if (hlCheck.visible) {
+      hlCheck.material.opacity = 0.28 + Math.sin(now * 0.01) * 0.14;
+      // vòng đỏ lan định kỳ quanh ô vua đang bị chiếu
+      if (tsec - lastCheckRing > 1.1) { lastCheckRing = tsec; ringFx(hlCheck.position, 0xff4a38); }
+    }
+    // ô nước đi trước: thở nhẹ
+    if (hlLast[0] && hlLast[0].visible) {
+      var lo = 0.22 + Math.sin(now * 0.0042) * 0.08;
+      hlLast[0].material.opacity = lo; hlLast[1].material.opacity = lo;
+    }
+    // chấm nước đi hợp lệ + vòng ăn quân: nhấp nhô và xoay chậm
+    for (var li = 0; li < legalPool.length; li++) {
+      var e = legalPool[li];
+      if (!e.mesh.visible) continue;
+      if (e.kind === 'dot') {
+        var ds = 1 + Math.sin(now * 0.005 + li * 0.7) * 0.14;
+        e.mesh.scale.set(ds, ds, 1);
+        e.mesh.material.opacity = 0.72 + Math.sin(now * 0.005 + li * 0.7) * 0.22;
+      } else {
+        e.mesh.rotation.z = tsec * 1.1 + li;
+        var rs = 1 + Math.sin(now * 0.006 + li) * 0.07;
+        e.mesh.scale.set(rs, rs, 1);
+      }
+    }
     if (PostFX.ready) PostFX.render(scene, camera);
     else renderer.render(scene, camera);
   }
@@ -16954,8 +17021,10 @@ var Game = (function () {
         Scene3D.spark(chest, 0xffd27a);
         Scene3D.debrisBurst(chest, 0xffd27a);
         Scene3D.dustBurst(chest, 0xcbb59a);
-        Scene3D.ringFx(chest, 0xffc46a);
-        Scene3D.flash(chest, 0xffddaa, 10);
+        var atkCol = attacker.color === 'w' ? 0xffe08a : 0xff6f55;
+        Scene3D.ringFx(chest, atkCol);
+        Scene3D.ringFx(new THREE.Vector3(chest.x, chest.y, chest.z), 0xffffff);
+        Scene3D.flash(chest, atkCol, 10);
         Scene3D.shake(0.035);
         hitstopT = 0.045;
         // defender rung người
@@ -17272,6 +17341,8 @@ var Game = (function () {
     snap.last = lastInfo;
 
     // ---- VISUAL ----
+    var teamFx = mover === 'w' ? 0xffe08a : 0xff6f55;
+    if (attacker) Scene3D.ringFx(new THREE.Vector3(attacker.holder.position.x, Scene3D.BOARD_Y + 0.02, attacker.holder.position.z), teamFx);
     var animP;
     if (isCastle) {
       var rookPiece = bySquare[m.flag === Chess.F_CK ? (m.f === 4 ? 5 : 61) : (m.f === 4 ? 3 : 59)];
@@ -17301,6 +17372,7 @@ var Game = (function () {
       if (m.promo) return promoteAnim(attacker, m.promo);
     }).then(function () {
       if (rid !== runId) return;
+      if (attacker) Scene3D.ringFx(new THREE.Vector3(attacker.holder.position.x, Scene3D.BOARD_Y + 0.02, attacker.holder.position.z), teamFx);
       Scene3D.setLastMove(m.f, m.t);
       if (checkNow) {
         AudioFX.horn();
@@ -17393,6 +17465,7 @@ var Game = (function () {
       if (!exists) targets.push({ sq: m.t, capture: isTargetCapture(m) });
     });
     Scene3D.setLegalMoves(targets);
+    Scene3D.ringFx(new THREE.Vector3(p.holder.position.x, Scene3D.BOARD_Y + 0.02, p.holder.position.z), p.color === 'w' ? 0xffe08a : 0xff6f55);
     liftPiece(p, 0.07);
     AudioFX.select();
     return true;
@@ -17593,12 +17666,45 @@ var Game = (function () {
         a.resolve();
       }
     }
-    // sự sống cho quân đứng yên: thở, ngó quanh, lắc vai, áo choàng thở, pháp sư lướt, cầu puls
+    // sự sống cho quân: thở, ngó quanh, lắc vai, áo choàng, pháp sư lướt, cầu puls,
+    // vòng năng lượng phe xoay + đốm sáng hoàng gia + quân đang chọn rực màu hơn
+    var selSq = selected;
     for (var j = 0; j < pieces.length; j++) {
       var pc = pieces[j];
       if (!pc.alive || !pc.holder.visible) continue;
+      var ud = pc.fig.userData;
+      var isSel = selSq >= 0 && pc.sq === selSq;
+      if (ud.aura) {
+        var asp = (isSel ? 2.6 : 0.75) * dt;
+        for (var ai = 0; ai < ud.aura.length; ai++) {
+          var arc = ud.aura[ai];
+          arc.rotation.z += asp * (ai ? -1 : 1);
+          arc.material.opacity = (isSel ? 0.95 : 0.55) + Math.sin(clock * 2.2 + pc.id + ai * 1.7) * 0.12;
+        }
+      }
+      if (ud.teamRing) {
+        var trOp = (isSel ? 0.62 : 0.24) + Math.sin(clock * 1.9 + pc.id * 0.9) * 0.06;
+        ud.teamRing.material.opacity = Math.max(0.12, trOp);
+        var ts = (isSel ? 1.12 : 1.0) + Math.sin(clock * 1.9 + pc.id * 0.9) * 0.025;
+        ud.teamRing.scale.set(ts, ts, 1);
+      }
+      if (isSel) {
+        pc._selFx = (pc._selFx || 0) - realDt;
+        if (pc._selFx <= 0) {
+          pc._selFx = 0.55;
+          Scene3D.spark(new THREE.Vector3(pc.holder.position.x, Scene3D.BOARD_Y + 0.12, pc.holder.position.z), ud.teamGlow || 0xffd98a);
+        }
+      }
+      if (ud.motes) {
+        var mAng = clock * 1.35 + pc.id * 0.7;
+        for (var mi = 0; mi < ud.motes.length; mi++) {
+          var a2 = mAng + mi * 2.094;
+          ud.motes[mi].position.set(Math.cos(a2) * ud.moteR, ud.moteY + Math.sin(clock * 2.1 + mi * 1.3) * 0.03, Math.sin(a2) * ud.moteR);
+          ud.motes[mi].material.opacity = 0.55 + Math.sin(clock * 2.6 + mi * 1.1) * 0.25;
+        }
+      }
       if (anims.length && pc.fig.position.y !== 0) continue; // đang di chuyển
-      var pt = pc.fig.userData.parts;
+      var pt = ud.parts;
       pc.fig.scale.y = 1 + Math.sin(clock * 1.7 + pc.id * 1.3) * 0.006;
       if (pt.head) pt.head.rotation.y = Math.sin(clock * 0.7 + pc.id * 2.1) * 0.09;
       if (pt.torso && !pt.horseLegs) pt.torso.rotation.z = Math.sin(clock * 0.9 + pc.id) * 0.014;

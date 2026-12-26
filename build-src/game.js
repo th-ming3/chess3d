@@ -276,8 +276,10 @@ var Game = (function () {
         Scene3D.spark(chest, 0xffd27a);
         Scene3D.debrisBurst(chest, 0xffd27a);
         Scene3D.dustBurst(chest, 0xcbb59a);
-        Scene3D.ringFx(chest, 0xffc46a);
-        Scene3D.flash(chest, 0xffddaa, 10);
+        var atkCol = attacker.color === 'w' ? 0xffe08a : 0xff6f55;
+        Scene3D.ringFx(chest, atkCol);
+        Scene3D.ringFx(new THREE.Vector3(chest.x, chest.y, chest.z), 0xffffff);
+        Scene3D.flash(chest, atkCol, 10);
         Scene3D.shake(0.035);
         hitstopT = 0.045;
         // defender rung người
@@ -594,6 +596,8 @@ var Game = (function () {
     snap.last = lastInfo;
 
     // ---- VISUAL ----
+    var teamFx = mover === 'w' ? 0xffe08a : 0xff6f55;
+    if (attacker) Scene3D.ringFx(new THREE.Vector3(attacker.holder.position.x, Scene3D.BOARD_Y + 0.02, attacker.holder.position.z), teamFx);
     var animP;
     if (isCastle) {
       var rookPiece = bySquare[m.flag === Chess.F_CK ? (m.f === 4 ? 5 : 61) : (m.f === 4 ? 3 : 59)];
@@ -623,6 +627,7 @@ var Game = (function () {
       if (m.promo) return promoteAnim(attacker, m.promo);
     }).then(function () {
       if (rid !== runId) return;
+      if (attacker) Scene3D.ringFx(new THREE.Vector3(attacker.holder.position.x, Scene3D.BOARD_Y + 0.02, attacker.holder.position.z), teamFx);
       Scene3D.setLastMove(m.f, m.t);
       if (checkNow) {
         AudioFX.horn();
@@ -715,6 +720,7 @@ var Game = (function () {
       if (!exists) targets.push({ sq: m.t, capture: isTargetCapture(m) });
     });
     Scene3D.setLegalMoves(targets);
+    Scene3D.ringFx(new THREE.Vector3(p.holder.position.x, Scene3D.BOARD_Y + 0.02, p.holder.position.z), p.color === 'w' ? 0xffe08a : 0xff6f55);
     liftPiece(p, 0.07);
     AudioFX.select();
     return true;
@@ -915,12 +921,45 @@ var Game = (function () {
         a.resolve();
       }
     }
-    // sự sống cho quân đứng yên: thở, ngó quanh, lắc vai, áo choàng thở, pháp sư lướt, cầu puls
+    // sự sống cho quân: thở, ngó quanh, lắc vai, áo choàng, pháp sư lướt, cầu puls,
+    // vòng năng lượng phe xoay + đốm sáng hoàng gia + quân đang chọn rực màu hơn
+    var selSq = selected;
     for (var j = 0; j < pieces.length; j++) {
       var pc = pieces[j];
       if (!pc.alive || !pc.holder.visible) continue;
+      var ud = pc.fig.userData;
+      var isSel = selSq >= 0 && pc.sq === selSq;
+      if (ud.aura) {
+        var asp = (isSel ? 2.6 : 0.75) * dt;
+        for (var ai = 0; ai < ud.aura.length; ai++) {
+          var arc = ud.aura[ai];
+          arc.rotation.z += asp * (ai ? -1 : 1);
+          arc.material.opacity = (isSel ? 0.95 : 0.55) + Math.sin(clock * 2.2 + pc.id + ai * 1.7) * 0.12;
+        }
+      }
+      if (ud.teamRing) {
+        var trOp = (isSel ? 0.62 : 0.24) + Math.sin(clock * 1.9 + pc.id * 0.9) * 0.06;
+        ud.teamRing.material.opacity = Math.max(0.12, trOp);
+        var ts = (isSel ? 1.12 : 1.0) + Math.sin(clock * 1.9 + pc.id * 0.9) * 0.025;
+        ud.teamRing.scale.set(ts, ts, 1);
+      }
+      if (isSel) {
+        pc._selFx = (pc._selFx || 0) - realDt;
+        if (pc._selFx <= 0) {
+          pc._selFx = 0.55;
+          Scene3D.spark(new THREE.Vector3(pc.holder.position.x, Scene3D.BOARD_Y + 0.12, pc.holder.position.z), ud.teamGlow || 0xffd98a);
+        }
+      }
+      if (ud.motes) {
+        var mAng = clock * 1.35 + pc.id * 0.7;
+        for (var mi = 0; mi < ud.motes.length; mi++) {
+          var a2 = mAng + mi * 2.094;
+          ud.motes[mi].position.set(Math.cos(a2) * ud.moteR, ud.moteY + Math.sin(clock * 2.1 + mi * 1.3) * 0.03, Math.sin(a2) * ud.moteR);
+          ud.motes[mi].material.opacity = 0.55 + Math.sin(clock * 2.6 + mi * 1.1) * 0.25;
+        }
+      }
       if (anims.length && pc.fig.position.y !== 0) continue; // đang di chuyển
-      var pt = pc.fig.userData.parts;
+      var pt = ud.parts;
       pc.fig.scale.y = 1 + Math.sin(clock * 1.7 + pc.id * 1.3) * 0.006;
       if (pt.head) pt.head.rotation.y = Math.sin(clock * 0.7 + pc.id * 2.1) * 0.09;
       if (pt.torso && !pt.horseLegs) pt.torso.rotation.z = Math.sin(clock * 0.9 + pc.id) * 0.014;

@@ -442,7 +442,8 @@ var Warriors = (function () {
       normalScale: new THREE.Vector2(0.15, 0.15),
       roughnessMap: grimeRoughness(0.24, 0.09),
       clearcoat: 0.34, clearcoatRoughness: 0.22,
-      envMapIntensity: 1.18
+      envMapIntensity: 1.18,
+      emissive: P.team === 'w' ? 0x4a3714 : 0x4a120c, emissiveIntensity: 0.55
     });
   }
 
@@ -453,7 +454,8 @@ var Warriors = (function () {
       normalScale: new THREE.Vector2(0.34, 0.34),
       roughnessMap: grimeRoughness(0.28, 0.10),
       clearcoat: 0.38, clearcoatRoughness: 0.24,
-      envMapIntensity: 1.15
+      envMapIntensity: 1.15,
+      emissive: P.team === 'w' ? 0x3a2c12 : 0x3a0f0a, emissiveIntensity: 0.45
     });
   }
 
@@ -718,7 +720,28 @@ var Warriors = (function () {
     tr.rotation.x = -Math.PI / 2;
     tr.position.y = 0.005;
     tr.renderOrder = 1;
+    tr.name = 'teamRing';
     fig.add(tr);
+    fig.userData.teamRing = tr;
+    // hai cung năng lượng mảnh xoay quanh đế — màu phe, additive, chỉ sáng nhẹ
+    var arcs = [];
+    var arcCol = new THREE.Color(P.glow).multiplyScalar(2.4);
+    for (var ai = 0; ai < 2; ai++) {
+      var ag = G('auraArc' + r, function () { return new THREE.TorusGeometry(r * 1.44, r * 0.06, 6, 40, Math.PI * 0.66); });
+      var am = new THREE.MeshBasicMaterial({
+        color: arcCol, transparent: true, opacity: 0.0,
+        blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+      });
+      var arc = new THREE.Mesh(ag, am);
+      arc.rotation.x = -Math.PI / 2;
+      arc.rotation.z = ai * Math.PI;
+      arc.position.y = 0.007;
+      arc.renderOrder = 2;
+      arc.name = 'auraArc';
+      fig.add(arc);
+      arcs.push(arc);
+    }
+    fig.userData.aura = arcs;
   }
 
   /* ================= MẶT NGƯỜI (dùng chung — thêm cánh mũi/trong tai/khoe) ================= */
@@ -2555,6 +2578,25 @@ function build(type, team) {
     var parts = {};
     spec.fn(fig, P, parts);
     contactShadow(fig, 0.30);
+    // Vua & Hậu: 3 đốm sáng vàng lượn quanh vương miện (màu phe) — điểm nhấn hoàng gia
+    if (type === 'k' || type === 'q') {
+      var motes = [];
+      var mY = type === 'k' ? 0.98 : 0.80;
+      var mR = type === 'k' ? 0.20 : 0.17;
+      for (var mi = 0; mi < 3; mi++) {
+        var ms = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: glowTexture(), color: new THREE.Color(P.glow).multiplyScalar(1.2), transparent: true, opacity: 0.75,
+          blending: THREE.AdditiveBlending, depthWrite: false
+        }));
+        ms.scale.set(0.05, 0.05, 1);
+        ms.position.set(Math.cos(mi * 2.094) * mR, mY, Math.sin(mi * 2.094) * mR);
+        fig.add(ms);
+        motes.push(ms);
+      }
+      fig.userData.motes = motes;
+      fig.userData.moteR = mR; fig.userData.moteY = mY;
+    }
+    fig.userData.teamGlow = P.glow;
     // gộp mesh theo vùng pivot -> giảm mạnh draw call (chống giật)
     mergeByParts(fig, parts);
     // thu thập material để khi chết có thể làm mờ dần
@@ -2565,7 +2607,7 @@ function build(type, team) {
         else if (mats.indexOf(o.material) < 0) mats.push(o.material);
       }
     });
-    fig.userData = { parts: parts, mats: mats, type: type, team: team, h: spec.h };
+    fig.userData = Object.assign({}, fig.userData, { parts: parts, mats: mats, type: type, team: team, h: spec.h });
     return fig;
   }
 

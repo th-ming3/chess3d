@@ -32,7 +32,7 @@ var Scene3D = (function () {
   var overviewCache = null;
 
   // highlight
-  var hlLast = [], hlSel, hlHover, hlCheck, legalPool = [];
+  var hlLast = [], hlSel, hlHover, hlCheck, legalPool = [], lastCheckRing = -9;
   var squaresMesh, groundMesh;
   var sparks = [], rings = [], slashes = [];
   var lanterns = null;
@@ -2005,13 +2005,38 @@ function put(col, row, ch, red) {
   function render(dt) {
     updateCamera(dt);
     updateFX(dt);
+    var now = performance.now(), tsec = now * 0.001;
     // pulse nhẹ cho highlight
     if (hlSel.visible) {
-      var s = 1 + Math.sin(performance.now() * 0.006) * 0.05;
+      var s = 1 + Math.sin(now * 0.006) * 0.05;
       hlSel.scale.set(s, s, 1);
+      hlSel.rotation.z = tsec * 0.9;
+      hlSel.material.opacity = 0.82 + Math.sin(now * 0.006) * 0.14;
     }
-    if (hlCheck.visible)
-      hlCheck.material.opacity = 0.28 + Math.sin(performance.now() * 0.01) * 0.14;
+    if (hlCheck.visible) {
+      hlCheck.material.opacity = 0.28 + Math.sin(now * 0.01) * 0.14;
+      // vòng đỏ lan định kỳ quanh ô vua đang bị chiếu
+      if (tsec - lastCheckRing > 1.1) { lastCheckRing = tsec; ringFx(hlCheck.position, 0xff4a38); }
+    }
+    // ô nước đi trước: thở nhẹ
+    if (hlLast[0] && hlLast[0].visible) {
+      var lo = 0.22 + Math.sin(now * 0.0042) * 0.08;
+      hlLast[0].material.opacity = lo; hlLast[1].material.opacity = lo;
+    }
+    // chấm nước đi hợp lệ + vòng ăn quân: nhấp nhô và xoay chậm
+    for (var li = 0; li < legalPool.length; li++) {
+      var e = legalPool[li];
+      if (!e.mesh.visible) continue;
+      if (e.kind === 'dot') {
+        var ds = 1 + Math.sin(now * 0.005 + li * 0.7) * 0.14;
+        e.mesh.scale.set(ds, ds, 1);
+        e.mesh.material.opacity = 0.72 + Math.sin(now * 0.005 + li * 0.7) * 0.22;
+      } else {
+        e.mesh.rotation.z = tsec * 1.1 + li;
+        var rs = 1 + Math.sin(now * 0.006 + li) * 0.07;
+        e.mesh.scale.set(rs, rs, 1);
+      }
+    }
     if (PostFX.ready) PostFX.render(scene, camera);
     else renderer.render(scene, camera);
   }
